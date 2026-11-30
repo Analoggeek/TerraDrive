@@ -3,10 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "A clean, cross-platform desktop workspace for cloud-drive operations.",
+  "description": "Unofficial desktop client for separate TeraBox sessions and virtual drives.",
   "main": "desktop/main.cjs",
   "author": "TerraDrive contributors",
-  "license": "UNLICENSED",
+  "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc -b && vite build",

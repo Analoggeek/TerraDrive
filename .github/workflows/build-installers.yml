@@ -97,7 +97,11 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: terradrive-${{ runner.os }}
-          path: release/*
+          path: |
+            release/*.exe
+            release/*.dmg
+            release/*.AppImage
+            release/*.deb
           if-no-files-found: error
           retention-days: 30
 
@@ -157,24 +161,31 @@ jobs:
           set -euo pipefail
           {
             echo "Publishing desktop release ${RELEASE_TAG} from ${GITHUB_SHA}"
-            find release-assets -maxdepth 2 -type f -printf '%p (%s bytes)\\n' | sort
+            find release-assets -maxdepth 1 -type f -printf '%p (%s bytes)\n' | sort
             if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               echo "Release tag must be a semantic version such as v0.1.0" >&2
               exit 1
             fi
-            if ! find release-assets -maxdepth 2 -type f -print -quit | grep -q .; then
+            assets=()
+            for asset in release-assets/*.exe release-assets/*.dmg release-assets/*.AppImage release-assets/*.deb; do
+              [[ -f "$asset" ]] && assets+=("$asset")
+            done
+            if (( ${#assets[@]} == 0 )); then
               echo "No installer files were downloaded from the package jobs." >&2
               exit 1
             fi
             if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-              echo "Release already exists; updating its installer assets."
+              echo "Release already exists; replacing its assets with installable packages only."
             else
               gh release create "$RELEASE_TAG" \
                 --target "$GITHUB_SHA" \
                 --title "TerraDrive ${RELEASE_TAG}" \
                 --notes-file RELEASE_NOTES.md
             fi
-            gh release upload "$RELEASE_TAG" release-assets/* --clobber
+            while IFS= read -r old_asset; do
+              [[ -z "$old_asset" ]] || gh release delete-asset "$RELEASE_TAG" "$old_asset" --yes
+            done < <(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
+            gh release upload "$RELEASE_TAG" "${assets[@]}"
             gh release edit "$RELEASE_TAG" --latest
           } 2>&1 | tee release-publish.log
       - name: Surface release error in check annotations
