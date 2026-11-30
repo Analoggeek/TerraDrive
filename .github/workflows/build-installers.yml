@@ -2,6 +2,15 @@ name: Build TerraDrive installers
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish desktop installers as a GitHub release
+        type: boolean
+        default: false
+      release_tag:
+        description: Semver tag for this release (for example v0.1.0)
+        type: string
+        default: v0.1.0
   push:
     branches:
       - main
@@ -79,13 +88,13 @@ jobs:
           done
       - name: Upload build logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: terradrive-build-logs-${{ runner.os }}
           path: '*-build.log'
           if-no-files-found: warn
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: terradrive-${{ runner.os }}
           path: release/*
@@ -112,9 +121,47 @@ jobs:
       - run: npm run build:android
       - name: Assemble installable debug APK
         run: cd android && chmod +x gradlew && ./gradlew assembleDebug
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: terradrive-Android-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+  release:
+    name: Publish desktop release
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: terradrive-Windows
+          path: release-assets
+      - uses: actions/download-artifact@v8
+        with:
+          name: terradrive-macOS
+          path: release-assets
+      - uses: actions/download-artifact@v8
+        with:
+          name: terradrive-Linux
+          path: release-assets
+      - name: Publish installers to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Release tag must be a semantic version such as v0.1.0" >&2
+            exit 1
+          fi
+          test -n "$(find release-assets -maxdepth 1 -type f -print -quit)"
+          gh release create "$RELEASE_TAG" release-assets/* \
+            --target "$GITHUB_SHA" \
+            --title "TerraDrive ${RELEASE_TAG}" \
+            --notes-file RELEASE_NOTES.md \
+            --latest
