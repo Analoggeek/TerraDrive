@@ -56,7 +56,7 @@ Build on the target OS:
 
 ```sh
 npm run dist:win    # NSIS .exe, x64
-npm run dist:mac    # universal .dmg (arm64 + x64 helper)
+npm run dist:mac    # separate x64 and arm64 .dmg installers
 npm run dist:linux  # .AppImage and .deb, x64
 ```
 

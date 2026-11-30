@@ -47,21 +47,22 @@ jobs:
         run: |
           set -o pipefail
           npm run build 2>&1 | tee package-build.log
-          npx electron-builder --win nsis --x64 2>&1 | tee -a package-build.log
+          npx electron-builder --win nsis --x64 --publish never 2>&1 | tee -a package-build.log
       - name: Build macOS disk image
         if: runner.os == 'macOS'
         shell: bash
         run: |
           set -o pipefail
           npm run build 2>&1 | tee package-build.log
-          npx electron-builder --mac dmg --universal 2>&1 | tee -a package-build.log
+          npx electron-builder --mac dmg --x64 --publish never 2>&1 | tee -a package-build.log
+          npx electron-builder --mac dmg --arm64 --publish never 2>&1 | tee -a package-build.log
       - name: Build Linux packages
         if: runner.os == 'Linux'
         shell: bash
         run: |
           set -o pipefail
           npm run build 2>&1 | tee package-build.log
-          npx electron-builder --linux AppImage deb 2>&1 | tee -a package-build.log
+          npx electron-builder --linux AppImage deb --publish never 2>&1 | tee -a package-build.log
       - name: Surface build logs in annotations on failure
         if: failure()
         shell: bash
