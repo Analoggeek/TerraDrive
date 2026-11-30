@@ -36,15 +36,44 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libfuse2t64
       - run: npm ci
+      - name: Build TeraBox-enabled rclone helper
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run build:native 2>&1 | tee native-build.log
       - name: Build Windows installer
         if: runner.os == 'Windows'
-        run: npm run dist:win
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run build 2>&1 | tee package-build.log
+          npx electron-builder --win nsis --x64 2>&1 | tee -a package-build.log
       - name: Build macOS disk image
         if: runner.os == 'macOS'
-        run: npm run dist:mac
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run build 2>&1 | tee package-build.log
+          npx electron-builder --mac dmg --universal 2>&1 | tee -a package-build.log
       - name: Build Linux packages
         if: runner.os == 'Linux'
-        run: npm run dist:linux
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run build 2>&1 | tee package-build.log
+          npx electron-builder --linux AppImage deb 2>&1 | tee -a package-build.log
+      - name: Include build logs in job summary on failure
+        if: failure()
+        shell: bash
+        run: |
+          for log in native-build.log package-build.log; do
+            if [ -f "$log" ]; then
+              echo "### $log (last 120 lines)" >> "$GITHUB_STEP_SUMMARY"
+              echo '```text' >> "$GITHUB_STEP_SUMMARY"
+              tail -n 120 "$log" >> "$GITHUB_STEP_SUMMARY"
+              echo '```' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: terradrive-${{ runner.os }}
