@@ -62,12 +62,13 @@ jobs:
           set -o pipefail
           npm run build 2>&1 | tee package-build.log
           npx electron-builder --linux AppImage deb 2>&1 | tee -a package-build.log
-      - name: Include build logs in job summary on failure
+      - name: Surface build logs in annotations on failure
         if: failure()
         shell: bash
         run: |
           for log in native-build.log package-build.log; do
             if [ -f "$log" ]; then
+              tail -n 35 "$log" | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk -v name="$log" '{ printf "::error title=%s::%s%%0A\n", name, $0 }'
               echo "### $log (last 120 lines)" >> "$GITHUB_STEP_SUMMARY"
               echo '```text' >> "$GITHUB_STEP_SUMMARY"
               tail -n 120 "$log" >> "$GITHUB_STEP_SUMMARY"
