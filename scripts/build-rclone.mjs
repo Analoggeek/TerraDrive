@@ -26,7 +26,7 @@ for (const entry of readdirSync(backendOverlay)) {
 }
 const licenseDir = path.join(root, 'native', 'bin', 'licenses');
 mkdirSync(licenseDir, { recursive: true });
-cpSync(path.join(work, 'LICENSE'), path.join(licenseDir, 'RCLONE-LICENSE.txt'));
+cpSync(path.join(work, 'COPYING'), path.join(licenseDir, 'RCLONE-LICENSE.txt'));
 
 const targets = process.platform === 'darwin'
   ? [{ goos: 'darwin', goarch: 'arm64' }, { goos: 'darwin', goarch: 'amd64' }]
