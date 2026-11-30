@@ -4,11 +4,11 @@ import {
   ChevronDown, ChevronRight, CircleHelp, Cloud, CloudOff,
   Command, File, FileAudio2, FileImage, FileSpreadsheet, FileText,
   Folder, FolderOpen, HardDrive, Home, LayoutGrid, ListFilter, LockKeyhole,
-  MoreHorizontal, Search, Settings2, ShieldCheck, SlidersHorizontal,
+  MoreHorizontal, Plus, Search, Settings2, ShieldCheck, SlidersHorizontal,
   Sparkles, UploadCloud, X,
 } from 'lucide-react';
 
-type Page = 'overview' | 'files' | 'transfers' | 'settings';
+type Page = 'overview' | 'files' | 'transfers' | 'drives' | 'settings';
 type FileKind = 'folder' | 'image' | 'document' | 'sheet' | 'audio' | 'archive';
 type CloudFile = { name: string; kind: FileKind; size: string; modified: string; location: string };
 
@@ -26,6 +26,7 @@ const navItems: { id: Page; label: string; icon: typeof Home }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
   { id: 'files', label: 'My files', icon: FolderOpen },
   { id: 'transfers', label: 'Transfers', icon: Activity },
+  { id: 'drives', label: 'Accounts & drives', icon: Cloud },
   { id: 'settings', label: 'Preferences', icon: Settings2 },
 ];
 
@@ -44,6 +45,7 @@ function App() {
   const [launchAtLogin, setLaunchAtLogin] = useState(false);
   const [notifications, setNotifications] = useState(true);
   const [appInfo, setAppInfo] = useState<{ version: string; platform: string } | null>(null);
+  const accounts: Array<{ id: string; email: string; mountPath: string }> = [];
   const [folder, setFolder] = useState('My files');
 
   useEffect(() => {
@@ -86,7 +88,7 @@ function App() {
           {navItems.map(({ id, label, icon: Icon }) => (
             <button key={id} className={`nav-item ${page === id ? 'active' : ''}`} onClick={() => setPage(id)}>
               <Icon size={18} strokeWidth={1.8} /> <span>{label}</span>
-              {id === 'transfers' && <span className="nav-count">0</span>}
+              {id === 'transfers' && <span className="nav-count">0</span>}{id === 'drives' && <span className="nav-count">{accounts.length}</span>}
             </button>
           ))}
         </nav>
@@ -101,7 +103,7 @@ function App() {
         <div className="sidebar-bottom">
           <div className="connection-card">
             <span className="connection-icon"><CloudOff size={16} /></span>
-            <div><b>Drive not mounted</b><small>Browser session required</small></div>
+            <div><b>{accounts.length} drives mounted</b><small>Connect a session per account</small></div>
             <span className="status-dot" />
           </div>
           <button className="help-link" onClick={() => setDialog(true)}><CircleHelp size={16} /> Help & connection info</button>
@@ -128,6 +130,7 @@ function App() {
           {page === 'overview' && <Overview goToFiles={goToFiles} goToSettings={() => setPage('settings')} openConnect={() => setDialog(true)} />}
           {page === 'files' && <FilesPage files={filteredFiles} query={query} folder={folder} setFolder={setFolder} />}
           {page === 'transfers' && <TransfersPage openConnect={() => setDialog(true)} />}
+          {page === 'drives' && <AccountsPage accounts={accounts} onAdd={() => setDialog(true)} />}
           {page === 'settings' && <SettingsPage autoClear={autoClear} setAutoClear={setAutoClear} launchAtLogin={launchAtLogin} setLaunchAtLogin={setLaunchAtLogin} notifications={notifications} setNotifications={setNotifications} onSave={savePreferences} saved={saved} appInfo={appInfo} />}
           <footer className="page-footer"><span>TerraDrive <span className="footer-dot">·</span> private by design</span><span>Version {appInfo?.version ?? '0.1.0'} <span className="footer-dot">·</span> {appInfo?.platform ?? 'web preview'}</span></footer>
         </div>
@@ -183,6 +186,13 @@ function FilesPage({ files, query, folder, setFolder }: { files: CloudFile[]; qu
   </section>;
 }
 
+function AccountsPage({ accounts, onAdd }: { accounts: Array<{ id: string; email: string; mountPath: string }>; onAdd: () => void }) {
+  return <section className="content-wrap accounts-content"><div className="accounts-title-row"><div><div className="eyebrow">SEPARATE SESSIONS, SEPARATE DRIVES <span className="eyebrow-line" /></div><h1>Accounts & drives</h1><p className="intro-copy">One TeraBox email, one browser session, and one separate 1 TB drive mount.</p></div><button className="button-primary" onClick={onAdd}><Plus size={17} /> Connect another session</button></div>
+    <div className="account-summary"><div className="account-stat"><span className="account-stat-icon"><Cloud size={17} /></span><div><b>{accounts.length}</b><span>Connected sessions</span></div></div><div className="account-stat"><span className="account-stat-icon blue"><HardDrive size={17} /></span><div><b>{accounts.length}</b><span>Separate drive paths</span></div></div><div className="account-stat account-stat-note"><ShieldCheck size={16} /><span>Keep every email's session isolated and assign each account its own 1 TB drive mount.</span></div></div>
+    {accounts.length === 0 ? <div className="accounts-empty panel"><span className="accounts-empty-icon"><CloudOff size={20} /></span><h2>No sessions connected</h2><p>Add one browser session per TeraBox email. Each verified account can then have its own drive letter or mount folder.</p><button className="button-dark" onClick={onAdd}><Plus size={15} /> Add first session</button><small>Preview mode: account sign-in and mounting are not active yet.</small></div> : <div className="account-list">{accounts.map((account, index) => <div className="account-card panel" key={account.id}><div className="account-avatar">{index + 1}</div><div className="account-copy"><b>{account.email}</b><span>{account.mountPath}</span></div><span className="account-status">Not mounted</span><button className="more-button" aria-label={`Options for ${account.email}`}><MoreHorizontal size={17} /></button></div>)}</div>}
+  </section>;
+}
+
 function TransfersPage({ openConnect }: { openConnect: () => void }) {
   return <section className="content-wrap transfers-content"><div className="eyebrow">FILE ACTIVITY <span className="eyebrow-line" /></div><h1>Transfers</h1><p className="intro-copy">A clear view of what is moving, waiting, or complete.</p><div className="transfer-summary"><div className="transfer-stat"><span className="transfer-stat-icon"><ArrowUpFromLine size={16} /></span><div><b>0</b><span>Uploading</span></div></div><div className="transfer-stat"><span className="transfer-stat-icon blue"><ArrowDownToLine size={16} /></span><div><b>0</b><span>Downloading</span></div></div><div className="transfer-stat"><span className="transfer-stat-icon gray"><Check size={16} /></span><div><b>0</b><span>Completed today</span></div></div></div><div className="transfer-empty panel"><span className="transfer-empty-icon"><ArrowUpFromLine size={20} /></span><h2>Your transfer queue is clear</h2><p>When you start moving files, progress and status will appear here.</p><button className="button-primary" onClick={openConnect}><Cloud size={16} /> Connect cloud to get started</button><span className="sample-note">Transfers are unavailable in local preview mode.</span></div></section>;
 }
@@ -202,7 +212,7 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (value: boo
 }
 
 function ConnectDialog({ onClose }: { onClose: () => void }) {
-  return <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="connect-dialog" role="dialog" aria-modal="true" aria-labelledby="connect-title"><button className="dialog-close" onClick={onClose} aria-label="Close"><X size={18} /></button><div className="dialog-mark"><Cloud size={23} /></div><div className="eyebrow">ACCOUNT SETUP <span className="eyebrow-line" /></div><h2 id="connect-title">Session-based drive access is not wired yet</h2><p>The intended flow is to use your own browser session, validate it with TeraBox, then mount the 1 TB account as a virtual drive in File Manager. This preview has no verified provider or mount helper yet—do not paste a session cookie here.</p><div className="dialog-checklist"><div><span><Check size={13} /></span> A browser session cookie is a password-equivalent secret</div><div><span><Check size={13} /></span> This preview has no credential field and sends no requests</div><div><span><Check size={13} /></span> File-manager mounting will need OS-specific drivers</div></div><div className="dialog-actions"><button className="button-dark" onClick={onClose}>Understood</button></div></section></div>;
+  return <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="connect-dialog" role="dialog" aria-modal="true" aria-labelledby="connect-title"><button className="dialog-close" onClick={onClose} aria-label="Close"><X size={18} /></button><div className="dialog-mark"><Cloud size={23} /></div><div className="eyebrow">ACCOUNT SETUP <span className="eyebrow-line" /></div><h2 id="connect-title">Session-based drive access is not wired yet</h2><p>The intended flow is to add one browser session for each TeraBox email, validate each account separately, then mount each account as its own virtual drive in File Manager. This preview has no verified provider or mount helper yet—do not paste any session cookie here.</p><div className="dialog-checklist"><div><span><Check size={13} /></span> A browser session cookie is a password-equivalent secret</div><div><span><Check size={13} /></span> This preview has no credential field and sends no requests</div><div><span><Check size={13} /></span> File-manager mounting will need OS-specific drivers</div></div><div className="dialog-actions"><button className="button-dark" onClick={onClose}>Understood</button></div></section></div>;
 }
 
 export default App;

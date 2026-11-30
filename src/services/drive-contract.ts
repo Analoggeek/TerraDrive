@@ -8,6 +8,12 @@
  * pretending that sample data is live.
  */
 
+export type TeraBoxAccount = {
+  accountId: string;
+  email: string;
+  mountPath: string;
+};
+
 export type AccountQuota = {
   usedBytes: number;
   totalBytes: number;
@@ -33,29 +39,29 @@ export type TransferSnapshot = {
 
 /** Implemented behind main-process IPC only; never expose this object to UI code. */
 export interface SessionVault {
-  hasSession(): Promise<boolean>;
-  storeSession(sessionCookie: string): Promise<void>;
-  clearSession(): Promise<void>;
+  hasSession(accountId: string): Promise<boolean>;
+  storeSession(accountId: string, sessionCookie: string): Promise<void>;
+  clearSession(accountId: string): Promise<void>;
 }
 
 /** Session-aware provider API. All operations must validate ownership and paths. */
 export interface CloudDriveProvider {
-  validateSession(): Promise<{ accountLabel: string; quota: AccountQuota }>;
-  list(parentId: string | null): Promise<CloudEntry[]>;
-  upload(localPath: string, parentId: string | null): Promise<string>;
-  download(entryId: string, destinationPath: string): Promise<void>;
-  createFolder(name: string, parentId: string | null): Promise<string>;
-  move(entryId: string, destinationParentId: string | null): Promise<void>;
-  copy(entryId: string, destinationParentId: string | null): Promise<string>;
-  delete(entryId: string): Promise<void>;
-  transfers(): Promise<TransferSnapshot[]>;
+  validateSession(accountId: string): Promise<{ accountLabel: string; quota: AccountQuota }>;
+  list(accountId: string, parentId: string | null): Promise<CloudEntry[]>;
+  upload(accountId: string, localPath: string, parentId: string | null): Promise<string>;
+  download(accountId: string, entryId: string, destinationPath: string): Promise<void>;
+  createFolder(accountId: string, name: string, parentId: string | null): Promise<string>;
+  move(accountId: string, entryId: string, destinationParentId: string | null): Promise<void>;
+  copy(accountId: string, entryId: string, destinationParentId: string | null): Promise<string>;
+  delete(accountId: string, entryId: string): Promise<void>;
+  transfers(accountId: string): Promise<TransferSnapshot[]>;
 }
 
 /** Native mount layer; platform-specific implementations belong in main/native code. */
 export interface VirtualDriveMount {
-  status(): Promise<{ mounted: boolean; mountPath: string | null }>;
-  mount(mountPath: string): Promise<void>;
-  unmount(): Promise<void>;
+  status(accountId: string): Promise<{ mounted: boolean; mountPath: string | null }>;
+  mount(accountId: string, mountPath: string): Promise<void>;
+  unmount(accountId: string): Promise<void>;
 }
 
 export class IntegrationUnavailableError extends Error {
