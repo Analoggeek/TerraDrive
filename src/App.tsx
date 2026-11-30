@@ -8,6 +8,8 @@ import {
   Sparkles, UploadCloud, X,
 } from 'lucide-react';
 
+const isAndroidPreview = import.meta.env.VITE_ANDROID_PREVIEW === 'true';
+
 type Page = 'overview' | 'files' | 'transfers' | 'drives' | 'settings';
 type FileKind = 'folder' | 'image' | 'document' | 'sheet' | 'audio' | 'archive';
 type CloudFile = { name: string; kind: FileKind; size: string; modified: string; location: string };
@@ -51,7 +53,7 @@ function App() {
   const [autoClear, setAutoClear] = useState(true);
   const [launchAtLogin, setLaunchAtLogin] = useState(false);
   const [notifications, setNotifications] = useState(true);
-  const [appInfo, setAppInfo] = useState<{ version: string; platform: string } | null>(null);
+  const [appInfo, setAppInfo] = useState<{ version: string; platform: string } | null>(isAndroidPreview ? { version: '0.1.0', platform: 'Android preview' } : null);
   const [accounts, setAccounts] = useState<TerraAccount[]>([]);
   const mountedDriveCount = accounts.filter((account) => account.mounted).length;
   const [accountNotice, setAccountNotice] = useState('');
@@ -101,7 +103,7 @@ function App() {
   }
 
   async function changeMountState(accountId: string, mounted: boolean) {
-    if (!window.terraDesktop) return setAccountNotice('Mounting is available in the installed desktop app.');
+    if (!window.terraDesktop) return setAccountNotice(isAndroidPreview ? 'Android file access and drive mounting are not supported in this preview APK yet.' : 'Mounting is available in the installed desktop app.');
     try {
       if (mounted) await window.terraDesktop.accounts.unmount(accountId);
       else await window.terraDesktop.accounts.mount(accountId);
@@ -175,7 +177,7 @@ function App() {
         </header>
 
         <div className="page-scroll">
-          <div className="preview-banner"><span className="banner-icon"><Sparkles size={16} /></span><span><b>{window.terraDesktop ? 'Private multi-account drives' : 'Preview workspace'}</b> — {window.terraDesktop ? 'session-based mounts are managed here; sample rows below are not live files.' : 'sample data only; use the desktop app to connect sessions and mount drives.'}</span><button onClick={() => setDialog(true)}>{window.terraDesktop ? 'Add session' : 'How it works'} <ArrowRight size={14} /></button></div>
+          <div className="preview-banner"><span className="banner-icon"><Sparkles size={16} /></span><span><b>{window.terraDesktop ? 'Private multi-account drives' : isAndroidPreview ? 'Android companion preview' : 'Preview workspace'}</b> — {window.terraDesktop ? 'session-based mounts are managed here; sample rows below are not live files.' : isAndroidPreview ? 'this APK is a UI preview; TeraBox sign-in, live files, and Android file-manager mounting are not available yet.' : 'sample data only; use the desktop app to connect sessions and mount drives.'}</span><button onClick={() => setDialog(true)}>{window.terraDesktop ? 'Add session' : 'How it works'} <ArrowRight size={14} /></button></div>
           {page === 'overview' && <Overview accounts={accounts} goToFiles={goToFiles} goToDrives={() => setPage('drives')} goToSettings={() => setPage('settings')} openConnect={() => setDialog(true)} />}
           {page === 'files' && <FilesPage files={filteredFiles} query={query} folder={folder} setFolder={setFolder} />}
           {page === 'transfers' && <TransfersPage openConnect={() => setDialog(true)} />}
@@ -290,7 +292,7 @@ function ConnectDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (ac
   }
 
   return <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}><section className="connect-dialog" role="dialog" aria-modal="true" aria-labelledby="connect-title"><button className="dialog-close" onClick={onClose} aria-label="Close" disabled={busy}><X size={18} /></button><div className="dialog-mark"><Cloud size={23} /></div><div className="eyebrow">ADD A DRIVE SESSION <span className="eyebrow-line" /></div><h2 id="connect-title">Connect a TeraBox account</h2><p>Each email gets its own isolated session and a separate drive mount. Your session ID is a password-equivalent secret.</p>
-    {desktopAvailable ? <form className="session-form" onSubmit={submit}><label>Email used for this TeraBox account<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="off" required maxLength={254} placeholder="you@example.com" /></label><label>Browser session ID (NDUS)<input type="password" value={sessionCookie} onChange={(event) => setSessionCookie(event.target.value)} autoComplete="new-password" required maxLength={16000} spellCheck={false} placeholder="Paste NDUS value or ndus=…" /></label><small className="session-help">In your browser's site-cookie storage, copy the <b>ndus</b> cookie value for TeraBox. It is verified, encrypted with your OS credential store, and never saved in browser storage or logs.</small>{error && <div className="session-error" role="alert">{error}</div>}<div className="dialog-actions"><button type="button" className="button-dark" onClick={onClose} disabled={busy}>Cancel</button><button type="submit" className="button-primary" disabled={busy || !email.trim() || !sessionCookie.trim()}>{busy ? 'Verifying & mounting…' : 'Verify and mount drive'}</button></div></form> : <><div className="dialog-checklist"><div><span><Check size={13} /></span> One email and one session per drive</div><div><span><Check size={13} /></span> Session values are never sent to this preview</div><div><span><Check size={13} /></span> Use the installed desktop build to connect securely</div></div>{error && <div className="session-error" role="alert">{error}</div>}<div className="dialog-actions"><button className="button-dark" onClick={onClose}>Understood</button></div></>}
+    {desktopAvailable ? <form className="session-form" onSubmit={submit}><label>Email used for this TeraBox account<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="off" required maxLength={254} placeholder="you@example.com" /></label><label>Browser session ID (NDUS)<input type="password" value={sessionCookie} onChange={(event) => setSessionCookie(event.target.value)} autoComplete="new-password" required maxLength={16000} spellCheck={false} placeholder="Paste NDUS value or ndus=…" /></label><small className="session-help">In your browser's site-cookie storage, copy the <b>ndus</b> cookie value for TeraBox. It is verified, encrypted with your OS credential store, and never saved in browser storage or logs.</small>{error && <div className="session-error" role="alert">{error}</div>}<div className="dialog-actions"><button type="button" className="button-dark" onClick={onClose} disabled={busy}>Cancel</button><button type="submit" className="button-primary" disabled={busy || !email.trim() || !sessionCookie.trim()}>{busy ? 'Verifying & mounting…' : 'Verify and mount drive'}</button></div></form> : <><div className="dialog-checklist"><div><span><Check size={13} /></span> One email and one session per drive</div><div><span><Check size={13} /></span> Session values are never sent to this preview</div><div><span><Check size={13} /></span> {isAndroidPreview ? 'Android sign-in and file-manager mounting are not implemented yet' : 'Use the installed desktop build to connect securely'}</div></div>{isAndroidPreview && <p className="android-preview-note">This Android APK is currently a companion UI preview. It does not accept session cookies or access live TeraBox files. Do not enter or paste credentials here.</p>}{error && <div className="session-error" role="alert">{error}</div>}<div className="dialog-actions"><button className="button-dark" onClick={onClose}>Understood</button></div></>}
   </section></div>;
 }
 
