@@ -1,0 +1,47 @@
+import { cpSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const work = path.join(root, '.build', 'rclone-src');
+const backendOverlay = path.join(root, 'native', 'rclone', 'overlay');
+const version = 'v1.75.0';
+
+function run(command, args, options = {}) {
+  execFileSync(command, args, { stdio: 'inherit', ...options });
+}
+
+if (!existsSync(path.join(work, '.git'))) {
+  mkdirSync(path.dirname(work), { recursive: true });
+  run('git', ['clone', '--depth', '1', '--branch', version, 'https://github.com/rclone/rclone.git', work]);
+} else {
+  run('git', ['-C', work, 'fetch', '--depth', '1', 'origin', version]);
+  run('git', ['-C', work, 'checkout', '--force', 'FETCH_HEAD']);
+  run('git', ['-C', work, 'clean', '-qfd']);
+}
+
+for (const entry of readdirSync(backendOverlay)) {
+  cpSync(path.join(backendOverlay, entry), path.join(work, entry), { recursive: true, force: true });
+}
+const licenseDir = path.join(root, 'native', 'bin', 'licenses');
+mkdirSync(licenseDir, { recursive: true });
+cpSync(path.join(work, 'COPYING'), path.join(licenseDir, 'RCLONE-LICENSE.txt'));
+
+const targets = process.platform === 'darwin'
+  ? [{ goos: 'darwin', goarch: 'arm64' }, { goos: 'darwin', goarch: 'amd64' }]
+  : [{ goos: process.platform === 'win32' ? 'windows' : process.platform, goarch: process.arch === 'arm64' ? 'arm64' : 'amd64' }];
+
+for (const target of targets) {
+  const folder = `${target.goos}-${target.goarch === 'amd64' ? 'x64' : target.goarch}`;
+  const outDir = path.join(root, 'native', 'bin', folder);
+  const output = path.join(outDir, target.goos === 'windows' ? 'rclone.exe' : 'rclone');
+  mkdirSync(outDir, { recursive: true });
+  console.log(`Building TeraBox-enabled rclone ${version} for ${folder}`);
+  run('go', ['build', '-trimpath', '-buildvcs=false', '-o', output, '.'], {
+    cwd: work,
+    env: { ...process.env, GOOS: target.goos, GOARCH: target.goarch, CGO_ENABLED: '0' },
+  });
+}
+
+console.log('TeraBox-enabled rclone binaries are ready under native/bin/.');

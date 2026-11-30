@@ -1,0 +1,93 @@
+name: Build desktop installers
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - 'arena/**'
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Package on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Install Linux packaging prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfuse2t64
+      - run: npm ci
+      - name: Build TeraBox-enabled rclone helper
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run build:native 2>&1 | tee native-build.log
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run build 2>&1 | tee package-build.log
+          npx electron-builder --win nsis --x64 --publish never 2>&1 | tee -a package-build.log
+      - name: Build macOS disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run build 2>&1 | tee package-build.log
+          npx electron-builder --mac dmg --x64 --publish never 2>&1 | tee -a package-build.log
+          npx electron-builder --mac dmg --arm64 --publish never 2>&1 | tee -a package-build.log
+      - name: Build Linux packages
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run build 2>&1 | tee package-build.log
+          npx electron-builder --linux AppImage deb --publish never 2>&1 | tee -a package-build.log
+      - name: Surface build logs in annotations on failure
+        if: failure()
+        shell: bash
+        run: |
+          for log in native-build.log package-build.log; do
+            if [ -f "$log" ]; then
+              excerpt=$(tail -n 20 "$log" | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{ printf "%s%%0A", $0 }')
+              echo "::error title=${log} tail::${excerpt}"
+              echo "### $log (last 120 lines)" >> "$GITHUB_STEP_SUMMARY"
+              echo '```text' >> "$GITHUB_STEP_SUMMARY"
+              tail -n 120 "$log" >> "$GITHUB_STEP_SUMMARY"
+              echo '```' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: terradrive-build-logs-${{ runner.os }}
+          path: '*-build.log'
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: terradrive-${{ runner.os }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 30
