@@ -28,14 +28,20 @@ const licenseDir = path.join(root, 'native', 'bin', 'licenses');
 mkdirSync(licenseDir, { recursive: true });
 cpSync(path.join(work, 'COPYING'), path.join(licenseDir, 'RCLONE-LICENSE.txt'));
 
-const targets = process.platform === 'darwin'
-  ? [{ goos: 'darwin', goarch: 'arm64' }, { goos: 'darwin', goarch: 'amd64' }]
-  : [{ goos: process.platform === 'win32' ? 'windows' : process.platform, goarch: process.arch === 'arm64' ? 'arm64' : 'amd64' }];
+const androidBuild = process.argv.includes('--android');
+const targets = androidBuild
+  ? [
+      { goos: 'android', goarch: 'arm64', outputDir: path.join(root, 'android', 'app', 'src', 'main', 'jniLibs', 'arm64-v8a'), filename: 'libterradrive_rclone.so' },
+      { goos: 'android', goarch: 'amd64', outputDir: path.join(root, 'android', 'app', 'src', 'main', 'jniLibs', 'x86_64'), filename: 'libterradrive_rclone.so' },
+    ]
+  : process.platform === 'darwin'
+    ? [{ goos: 'darwin', goarch: 'arm64' }, { goos: 'darwin', goarch: 'amd64' }]
+    : [{ goos: process.platform === 'win32' ? 'windows' : process.platform, goarch: process.arch === 'arm64' ? 'arm64' : 'amd64' }];
 
 for (const target of targets) {
   const folder = `${target.goos}-${target.goarch === 'amd64' ? 'x64' : target.goarch}`;
-  const outDir = path.join(root, 'native', 'bin', folder);
-  const output = path.join(outDir, target.goos === 'windows' ? 'rclone.exe' : 'rclone');
+  const outDir = target.outputDir ?? path.join(root, 'native', 'bin', folder);
+  const output = path.join(outDir, target.filename ?? (target.goos === 'windows' ? 'rclone.exe' : 'rclone'));
   mkdirSync(outDir, { recursive: true });
   console.log(`Building TeraBox-enabled rclone ${version} for ${folder}`);
   run('go', ['build', '-trimpath', '-buildvcs=false', '-o', output, '.'], {
@@ -44,4 +50,6 @@ for (const target of targets) {
   });
 }
 
-console.log('TeraBox-enabled rclone binaries are ready under native/bin/.');
+console.log(androidBuild
+  ? 'Android TeraBox helper is ready under android/app/src/main/jniLibs/.'
+  : 'TeraBox-enabled rclone binaries are ready under native/bin/.');

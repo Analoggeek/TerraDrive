@@ -16,6 +16,13 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    packaging {
+        jniLibs {
+            // Extract the bundled Go CLI to nativeLibraryDir so the Android SAF provider can execute it.
+            useLegacyPackaging true
+            keepDebugSymbols += ['**/libterradrive_rclone.so']
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
