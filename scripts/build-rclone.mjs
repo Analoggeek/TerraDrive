@@ -32,7 +32,14 @@ const androidBuild = process.argv.includes('--android');
 const targets = androidBuild
   ? [
       { goos: 'android', goarch: 'arm64', outputDir: path.join(root, 'android', 'app', 'src', 'main', 'jniLibs', 'arm64-v8a'), filename: 'libterradrive_rclone.so' },
-      { goos: 'android', goarch: 'amd64', outputDir: path.join(root, 'android', 'app', 'src', 'main', 'jniLibs', 'x86_64'), filename: 'libterradrive_rclone.so' },
+      {
+        goos: 'android',
+        goarch: 'amd64',
+        outputDir: path.join(root, 'android', 'app', 'src', 'main', 'jniLibs', 'x86_64'),
+        filename: 'libterradrive_rclone.so',
+        cgo: true,
+        cc: path.join(process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT ?? '', 'ndk', '27.2.12479018', 'toolchains', 'llvm', 'prebuilt', process.platform === 'darwin' ? 'darwin-x86_64' : 'linux-x86_64', 'bin', 'x86_64-linux-android24-clang'),
+      },
     ]
   : process.platform === 'darwin'
     ? [{ goos: 'darwin', goarch: 'arm64' }, { goos: 'darwin', goarch: 'amd64' }]
@@ -44,9 +51,11 @@ for (const target of targets) {
   const output = path.join(outDir, target.filename ?? (target.goos === 'windows' ? 'rclone.exe' : 'rclone'));
   mkdirSync(outDir, { recursive: true });
   console.log(`Building TeraBox-enabled rclone ${version} for ${folder}`);
+  const buildEnv = { ...process.env, GOOS: target.goos, GOARCH: target.goarch, CGO_ENABLED: target.cgo ? '1' : '0' };
+  if (target.cc) buildEnv.CC = target.cc;
   run('go', ['build', '-trimpath', '-buildvcs=false', '-o', output, '.'], {
     cwd: work,
-    env: { ...process.env, GOOS: target.goos, GOARCH: target.goarch, CGO_ENABLED: '0' },
+    env: buildEnv,
   });
 }
 
