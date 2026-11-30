@@ -12,22 +12,26 @@ Installers are published on the [GitHub Releases page](https://github.com/Analog
 
 | Platform | Installer | Required filesystem driver |
 | --- | --- | --- |
-| Windows x64 | [TerraDrive Setup (.exe)](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-Setup-0.2.5-x64.exe) | [WinFsp](https://winfsp.dev/) |
-| macOS Intel | [DMG](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.5-x64.dmg) | [macFUSE](https://macfuse.github.io/) |
-| macOS Apple silicon | [DMG](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.5-arm64.dmg) | [macFUSE](https://macfuse.github.io/) |
-| Linux x64 | [AppImage](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.5-x86_64.AppImage) · [DEB](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.5-amd64.deb) | FUSE 3 (`fuse3`) |
+| Windows x64 | [TerraDrive Setup (.exe)](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-Setup-0.2.6-x64.exe) | [WinFsp](https://winfsp.dev/) |
+| macOS Intel | [DMG](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.6-x64.dmg) | [macFUSE](https://macfuse.github.io/) |
+| macOS Apple silicon | [DMG](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.6-arm64.dmg) | [macFUSE](https://macfuse.github.io/) |
+| Linux x64 | [AppImage](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.6-x86_64.AppImage) · [DEB](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.6-amd64.deb) | FUSE 3 (`fuse3`) |
 
 Install the platform filesystem driver first and follow its OS prompts. TerraDrive checks for WinFsp, macFUSE, or FUSE 3 and provides an in-app setup link. On macOS, open Accounts & drives and use **Step 1 · Download macFUSE**; install the package, approve its system software in Privacy & Security or the installer prompt, restart if requested, then mount again. macFUSE cannot be silently bundled or approved by a regular app: macOS requires its separate installer and explicit system approval. Desktop TerraDrive attempts to mount when a session is verified. Mounted drives stay active when you quit TerraDrive on Windows, macOS, and Linux; reopening the app reconnects to its still-running mount process. Explicitly unmount or remove a session to stop its drive. OS shutdown ends mounts; if Launch at sign-in is enabled, TerraDrive restores saved sessions at next login. It cannot mount if the driver is absent, disabled, or blocked by system policy. These desktop builds are not code-signed or notarized, so the OS may show an unsigned-app warning.
 
 The desktop **My files** view lists the selected mounted drive’s real contents and refreshes every five seconds. You can upload/download files and create, rename, move, or delete items from that screen; quota refreshes periodically and can be requested manually. Shortcuts: `⌘/Ctrl+K` search, `⌘/Ctrl+U` upload, `⌘/Ctrl+Shift+N` new folder, `⌘/Ctrl+R` refresh, `⌘/Ctrl+1–5` navigate, `F2` rename, `⌘/Ctrl+Shift+M` move, and `⌘/Ctrl+Backspace` delete.
 
+In **Preferences → App updates**, check for a release, download the matching installer with an in-app progress bar, and open it when ready. The installer is also saved in `Downloads/TerraDrive Updates` and a desktop notification appears when download completes. Installing still requires your approval; TerraDrive does not silently replace the app.
+
 ## Android
 
-[Download the Android APK](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-Android-0.2.5.apk) for Android 7.0+ on ARM64 or x86_64 devices. This is a directly installable, debug-signed APK (sideloading may require enabling installs from your browser); it is not a Play Store release.
+[Download the Android APK](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-Android-0.2.6.apk) for Android 7.0+ on ARM64 or x86_64 devices. This is a directly installable, debug-signed APK (sideloading may require enabling installs from your browser); it is not a Play Store release.
 
 Add an account in TerraDrive with its email and the `ndus` value copied locally from that account's browser cookies. The app verifies the session and stores it encrypted using an individual Android Keystore key. Each connected account becomes its own TerraDrive location in Android's system document picker/Files provider. Supported apps can browse, open, create, rename, move, delete, and save files through Android's Storage Access Framework. This is a document-provider integration—not a mounted POSIX filesystem path—and files are fetched or uploaded through the network helper.
 
-The Android helper includes ARM64 and x86_64 builds. APKs are CI debug-signed without a persistent signing key; installing v0.2.5 over an earlier APK may require uninstalling first, which removes locally saved sessions. Before uninstalling, make sure you can re-enter your session locally. Live TeraBox sessions and physical-device file-manager operations have not yet been independently tested; service compatibility is not guaranteed.
+In **Preferences → App updates**, check for a release and start the Android APK download. Android reports download progress and notifies you when the APK is ready; tap that notification or find it under Android Downloads to approve the package installer. Android may require allowing TerraDrive to install apps from this source.
+
+The Android helper includes ARM64 and x86_64 builds. The workflow supports a persistent protected signing key through the GitHub Actions secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEY_ALIAS`, `ANDROID_KEYSTORE_PASSWORD`, and `ANDROID_KEY_PASSWORD`. Without those secrets, CI uses a temporary debug signing key; APKs from different runs may not update an earlier installation in place. If Android rejects the signature, uninstalling first removes locally saved sessions—make sure you can re-enter your session locally. Configure these secrets in the repository settings (never paste key material into chat) before relying on seamless Android in-place updates. Live TeraBox sessions and physical-device file-manager/update installation have not yet been independently tested; service compatibility is not guaranteed.
 
 **A browser session is equivalent to account access.** Enter it only into the installed app. Never paste it into a chat, issue, website, or screenshot. TerraDrive has no account server; the app communicates directly with TeraBox.
 

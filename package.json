@@ -1,6 +1,6 @@
 {
   "name": "terradrive-desktop",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "private": true,
   "type": "module",
   "description": "Unofficial desktop client for separate TeraBox sessions and virtual drives.",
@@ -45,6 +45,7 @@
   "build": {
     "appId": "com.terradrive.desktop",
     "productName": "TerraDrive",
+    "icon": "assets/icons/terradrive.png",
     "directories": {
       "output": "release"
     },
@@ -69,6 +70,7 @@
       }
     ],
     "win": {
+      "icon": "assets/icons/terradrive.ico",
       "target": [
         "nsis"
       ],
@@ -82,6 +84,7 @@
       "shortcutName": "TerraDrive"
     },
     "mac": {
+      "icon": "assets/icons/terradrive.icns",
       "target": [
         "dmg"
       ],

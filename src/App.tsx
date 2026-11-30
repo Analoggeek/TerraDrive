@@ -61,9 +61,9 @@ function App() {
   const [saved, setSaved] = useState(false);
   const [launchAtLogin, setLaunchAtLogin] = useState(false);
   const [notifications, setNotifications] = useState(true);
-  const [appInfo, setAppInfo] = useState<{ version: string; platform: string; mountDriver?: string; driverInstalled?: boolean } | null>(
-    isAndroidNative ? { version: '0.2.5', platform: 'Android · Storage Access Framework' }
-      : isAndroidPreview ? { version: '0.2.5', platform: 'Android build' } : null,
+  const [appInfo, setAppInfo] = useState<{ version: string; platform: string; arch?: string; mountDriver?: string; driverInstalled?: boolean } | null>(
+    isAndroidNative ? { version: '0.2.6', platform: 'Android · Storage Access Framework' }
+      : isAndroidPreview ? { version: '0.2.6', platform: 'Android build' } : null,
   );
   const [accounts, setAccounts] = useState<TerraAccount[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState('');
@@ -337,7 +337,7 @@ function App() {
           {page === 'transfers' && <TransfersPage actions={recentActions} />}
           {page === 'drives' && <AccountsPage accounts={accounts} notice={accountNotice} busy={accountsBusy} mountDriver={appInfo?.mountDriver ?? ''} driverInstalled={appInfo?.driverInstalled ?? false} onAdd={() => setDialog(true)} onRefreshQuota={refreshQuotaNow} onMountChange={changeMountState} onRemove={removeAccount} androidNative={isAndroidNative} onBrowseAndroid={openAndroidFiles} onOpenMount={(id) => void window.terraDesktop?.openMountFolder(id)} onSetup={(driver) => void window.terraDesktop?.openSetup(driver)} onSelect={(id) => { setSelectedAccountId(id); setPage('files'); }} />}
           {page === 'settings' && <SettingsPage launchAtLogin={launchAtLogin} setLaunchAtLogin={setLaunchAtLogin} notifications={notifications} setNotifications={setNotifications} onSave={savePreferences} saved={saved} appInfo={appInfo} onSetup={(driver) => void window.terraDesktop?.openSetup(driver)} />}
-          <footer className="page-footer"><span>TerraDrive <span className="footer-dot">·</span> live account state</span><span>Version {appInfo?.version ?? '0.2.5'} <span className="footer-dot">·</span> {appInfo?.platform ?? 'web preview'}</span></footer>
+          <footer className="page-footer"><span>TerraDrive <span className="footer-dot">·</span> live account state</span><span>Version {appInfo?.version ?? '0.2.6'} <span className="footer-dot">·</span> {appInfo?.platform ?? 'web preview'}</span></footer>
         </div>
       </main>
       {dialog && <ConnectDialog onClose={() => setDialog(false)} onAdded={handleAccountAdded} androidNative={isAndroidNative} />}
@@ -393,7 +393,7 @@ function TransfersPage({ actions }: { actions: RecentAction[] }) {
   return <section className="content-wrap transfers-content"><div className="eyebrow">FILE ACTIVITY</div><h1>Transfers & activity</h1><p className="intro-copy">Completed uploads and downloads started in TerraDrive are recorded here. File-manager activity is handled directly by your OS.</p><div className="transfer-empty panel"><span className="transfer-empty-icon"><ArrowUpFromLine size={20} /></span><h2>{actions.length ? `${actions.length} recent action${actions.length === 1 ? '' : 's'}` : 'No app transfers yet'}</h2>{actions.length ? <div className="transfer-activity-list">{actions.map((action) => <div key={action.id}><Check size={15} /><b>{action.text}</b><span>{formatDate(action.at)}</span></div>)}</div> : <p>Use Upload or open a file from My files. Each confirmed operation appears here; no placeholder counts are shown.</p>}</div></section>;
 }
 
-function SettingsPage({ launchAtLogin, setLaunchAtLogin, notifications, setNotifications, onSave, saved, appInfo, onSetup }: { launchAtLogin: boolean; setLaunchAtLogin: (value: boolean) => void; notifications: boolean; setNotifications: (value: boolean) => void; onSave: () => void; saved: boolean; appInfo: { version: string; platform: string; mountDriver?: string; driverInstalled?: boolean } | null; onSetup: (driver: string) => void }) {
+function SettingsPage({ launchAtLogin, setLaunchAtLogin, notifications, setNotifications, onSave, saved, appInfo, onSetup }: { launchAtLogin: boolean; setLaunchAtLogin: (value: boolean) => void; notifications: boolean; setNotifications: (value: boolean) => void; onSave: () => void; saved: boolean; appInfo: { version: string; platform: string; arch?: string; mountDriver?: string; driverInstalled?: boolean } | null; onSetup: (driver: string) => void }) {
   const desktopReady = Boolean(appInfo?.mountDriver);
   return <section className="content-wrap settings-content"><div className="eyebrow">MAKE IT YOURS</div><h1>Preferences</h1><p className="intro-copy">{desktopReady ? 'Shortcuts work with ⌘ on Mac and Ctrl on Windows/Linux.' : 'App information and device-specific settings.'}</p><div className="settings-layout"><div className="settings-main">
     {desktopReady ? <>
@@ -401,7 +401,61 @@ function SettingsPage({ launchAtLogin, setLaunchAtLogin, notifications, setNotif
       <div className="settings-card panel"><div className="settings-card-heading"><span className="settings-icon blue"><Command size={17} /></span><div><h2>Keyboard shortcuts</h2><p>Available in the desktop app from any page.</p></div></div><Shortcut label="Search current folder" keys="⌘/Ctrl + K" /><Shortcut label="Upload files" keys="⌘/Ctrl + U" /><Shortcut label="Create folder" keys="⌘/Ctrl + Shift + N" /><Shortcut label="Refresh live files" keys="⌘/Ctrl + R" /><Shortcut label="Rename selected item" keys="F2" /><Shortcut label="Move selected item" keys="⌘/Ctrl + Shift + M" /><Shortcut label="Delete selected item" keys="⌘/Ctrl + Backspace" /><Shortcut label="Overview · Files · Transfers · Drives · Preferences" keys="⌘/Ctrl + 1–5" /><Shortcut label="Close dialog / clear focus" keys="Esc" /></div>
       <div className="settings-save-row"><span>{saved ? <><Check size={14} /> Preferences saved</> : 'Preferences are stored on this device.'}</span><button className="button-primary" onClick={onSave}>{saved ? 'Saved' : 'Save preferences'}</button></div>
     </> : <div className="settings-card panel"><div className="settings-card-heading"><span className="settings-icon"><ShieldCheck size={17} /></span><div><h2>{appInfo?.platform === 'Android · Storage Access Framework' ? 'Android app' : 'Desktop settings'}</h2><p>{appInfo?.platform === 'Android · Storage Access Framework' ? 'Android system settings and the file picker control device-level permissions.' : 'Open the installed desktop build to manage login behavior, notifications, and keyboard shortcuts.'}</p></div></div>{appInfo?.platform === 'Android · Storage Access Framework' ? <p className="intro-copy">Account sessions are encrypted with Android Keystore. Use Android Files to browse mounted accounts.</p> : <p className="intro-copy">This browser preview cannot change computer startup settings.</p>}</div>}
-  </div><aside className="settings-aside"><div className="about-card panel"><div className="about-mark"><span className="brand-mark"><span /><span /><span /></span></div><h3>TerraDrive</h3><p>Separate TeraBox sessions, managed locally.</p><div className="about-meta"><span>Version</span><b>{appInfo?.version ?? '0.2.5'}</b></div><div className="about-meta"><span>System</span><b>{appInfo?.platform ?? 'Browser preview'}</b></div></div>{appInfo?.mountDriver && <div className="privacy-card"><LockKeyhole size={16} /><div><b>{appInfo.mountDriver === 'macFUSE' ? 'macFUSE setup · required on macOS' : `${appInfo.mountDriver} setup`}</b>{appInfo.mountDriver === 'macFUSE' ? <ol className="driver-steps"><li><b>Step 1:</b> Download and install macFUSE from its official website.</li><li><b>Step 2:</b> Approve its system software in macOS Privacy & Security or the installer prompt; restart if requested.</li><li><b>Step 3:</b> Return here and mount the drive.</li></ol> : <p>{appInfo.mountDriver} is {appInfo.driverInstalled ? 'detected' : 'not detected'}. It is required by the operating system for virtual drives.</p>}<button className="text-action" onClick={() => onSetup(appInfo.mountDriver!)}>{appInfo.mountDriver === 'macFUSE' ? 'Step 1 · Download macFUSE' : `Open ${appInfo.mountDriver} setup`} <ArrowRight size={13} /></button></div></div>}</aside></div></section>;
+  </div><aside className="settings-aside"><div className="about-card panel"><div className="about-mark"><span className="brand-mark"><span /><span /><span /></span></div><h3>TerraDrive</h3><p>Separate TeraBox sessions, managed locally.</p><div className="about-meta"><span>Version</span><b>{appInfo?.version ?? '0.2.6'}</b></div><div className="about-meta"><span>System</span><b>{appInfo?.platform ?? 'Browser preview'}</b></div></div>{appInfo?.mountDriver && <div className="privacy-card"><LockKeyhole size={16} /><div><b>{appInfo.mountDriver === 'macFUSE' ? 'macFUSE setup · required on macOS' : `${appInfo.mountDriver} setup`}</b>{appInfo.mountDriver === 'macFUSE' ? <ol className="driver-steps"><li><b>Step 1:</b> Download and install macFUSE from its official website.</li><li><b>Step 2:</b> Approve its system software in macOS Privacy & Security or the installer prompt; restart if requested.</li><li><b>Step 3:</b> Return here and mount the drive.</li></ol> : <p>{appInfo.mountDriver} is {appInfo.driverInstalled ? 'detected' : 'not detected'}. It is required by the operating system for virtual drives.</p>}<button className="text-action" onClick={() => onSetup(appInfo.mountDriver!)}>{appInfo.mountDriver === 'macFUSE' ? 'Step 1 · Download macFUSE' : `Open ${appInfo.mountDriver} setup`} <ArrowRight size={13} /></button></div></div>}<UpdateCard version={appInfo?.version ?? '0.2.6'} platform={appInfo?.platform ?? 'Browser preview'} arch={appInfo?.arch} /></aside></div></section>;
+}
+
+function UpdateCard({ version, platform, arch }: { version: string; platform: string; arch?: string }) {
+  const [state, setState] = useState<'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'error'>('idle');
+  const [progress, setProgress] = useState({ received: 0, total: 0 });
+  const [androidNotifications, setAndroidNotifications] = useState(true);
+  const [androidDownloadStarted, setAndroidDownloadStarted] = useState(false);
+  const [latest, setLatest] = useState<{ tag: string; url: string; assetUrl: string } | null>(null);
+  const [message, setMessage] = useState('Check GitHub for a newer TerraDrive build.');
+  const current = version.replace(/^v/, '');
+  useEffect(() => {
+    if (!isAndroidNative || state !== 'downloading' || !androidDownloadStarted) return;
+    const timer = window.setInterval(() => {
+      androidDrive.getUpdateStatus().then((result) => {
+        setProgress({ received: result.downloaded ?? 0, total: result.total ?? 0 });
+        if (result.status === 'ready') { setState('ready'); setMessage(androidNotifications ? 'Update downloaded. Tap the Android download notification to review and install it.' : 'Update downloaded. Open Android Downloads to review and install the APK.'); }
+        else if (result.status === 'error') { setState('error'); setMessage('Android could not download the update. Check free space and try again.'); }
+      }).catch(() => undefined);
+    }, 1200);
+    return () => window.clearInterval(timer);
+  }, [state, androidNotifications, androidDownloadStarted]);
+  const startDownload = async () => {
+    if (!latest) return;
+    setState('downloading'); setAndroidDownloadStarted(false); setProgress({ received: 0, total: 0 }); setMessage(`Downloading TerraDrive ${latest.tag}…`);
+    if (isAndroidNative) {
+      try { const permission = await androidDrive.requestUpdateNotifications(); setAndroidNotifications(permission.granted); await androidDrive.downloadUpdate({ url: latest.assetUrl, version: latest.tag }); setAndroidDownloadStarted(true); }
+      catch (error) { setState('error'); setMessage(error instanceof Error ? error.message : 'Could not start the APK download.'); }
+      return;
+    }
+    const unsubscribe = window.terraDesktop?.onUpdateProgress((value) => setProgress(value));
+    try { await window.terraDesktop?.downloadUpdate(latest.assetUrl); setState('ready'); setMessage('Installer downloaded. Open it below and approve the operating system install prompt.'); }
+    catch (error) { setState('error'); setMessage(error instanceof Error ? error.message : 'Could not download the installer.'); }
+    finally { unsubscribe?.(); }
+  };
+  const check = async () => {
+    setState('checking'); setMessage('Checking the latest published release…');
+    try {
+      const response = await fetch('https://api.github.com/repos/Analoggeek/TerraDrive/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
+      if (!response.ok) throw new Error('Release service is unavailable.');
+      const release = await response.json();
+      const releaseVersion = String(release.tag_name || '').replace(/^v/, '');
+      const platformAsset = platform.includes('Android') ? /Android.*\.apk$/i
+        : platform.includes('Windows') ? /Setup.*\.exe$/i
+          : platform.includes('macOS') ? new RegExp(`${arch === 'arm64' ? 'arm64' : 'x64'}\.dmg$`, 'i')
+            : platform.includes('Linux') ? /\.AppImage$/i : null;
+      const asset = platformAsset ? release.assets?.find((item: { name: string }) => platformAsset.test(item.name)) : null;
+      const result = { tag: release.tag_name, url: release.html_url, assetUrl: asset?.browser_download_url || release.html_url };
+      setLatest(result);
+      if (releaseVersion.localeCompare(current, undefined, { numeric: true }) > 0) {
+        setState('available'); setMessage(`TerraDrive ${release.tag_name} is ready to download.`);
+      } else { setState('current'); setMessage(`You’re up to date · ${version}.`); }
+    } catch (error) { setState('error'); setMessage(error instanceof Error ? error.message : 'Could not check for updates.'); }
+  };
+  return <div className="settings-card panel update-card"><div className="settings-card-heading"><span className="settings-icon blue"><RefreshCw size={17} /></span><div><h2>App updates</h2><p>Current version {version}</p></div></div><p className="update-message" aria-live="polite">{message}</p>{state === 'available' && latest && <p className="update-note">Download the matching installer, then approve the OS install prompt. TerraDrive never installs updates silently.{isAndroidNative && ' Android may reject an APK signed with a different CI key; do not uninstall until your account sessions can be re-entered locally.'}</p>}{state === 'downloading' && <div className="update-progress"><progress max={progress.total || 1} value={progress.total ? Math.min(progress.received, progress.total) : undefined} /><span>{progress.total > 0 ? `${Math.min(100, Math.round(progress.received / progress.total * 100))}%` : 'Downloading…'}</span></div>}<div className="update-actions">{state === 'available' && latest && <button className="button-primary" onClick={() => void startDownload()}>Download update <ArrowRight size={14} /></button>}{state === 'ready' && !isAndroidNative && <button className="button-primary" onClick={() => void window.terraDesktop?.openDownloadedUpdate().catch((error) => { setState('error'); setMessage(error instanceof Error ? error.message : 'Could not open the installer.'); })}>Open installer <ArrowRight size={14} /></button>}<button className="button-dark" onClick={() => void check()} disabled={state === 'checking' || state === 'downloading'}>{state === 'checking' ? 'Checking…' : state === 'error' ? 'Try again' : state === 'current' ? 'Check again' : 'Check for updates'}</button></div>{(state === 'available' || state === 'ready') && <small>{isAndroidNative ? 'Open the download notification or Android Downloads to review and approve installation; allow APK installs if prompted.' : 'The installer will open only when you choose. Follow its prompts to replace the current app.'}</small>}</div>;
 }
 
 function Shortcut({ label, keys }: { label: string; keys: string }) { return <div className="settings-option shortcut-row"><div><b>{label}</b></div><kbd>{keys}</kbd></div>; }

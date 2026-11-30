@@ -1,3 +1,11 @@
+## TerraDrive 0.2.6 — Android polish, consistent branding, and update checks
+
+- Android now explicitly keeps system bars outside the app viewport, prevents fullscreen/cutout layout, uses matching status/navigation bar colors, and adds safe-area spacing to the mobile shell. The compact five-tab layout and readable settings cards remain mobile-first.
+- Replaced the generic Android launcher artwork with the TerraDrive three-bar mark on the dark green brand tile; added matching Windows, macOS, and Linux icon assets.
+- Added an in-app release checker in Preferences. It checks GitHub Releases, selects the platform/architecture installer, and offers a download link with clear manual-install and OS-approval guidance. Updates are not silently installed; Android may require the user to enable APK installs and approve the package installer.
+- Android APKs remain CI debug-signed without a persistent signing key. An APK signed with a different key cannot update an installed copy in place; users may need to uninstall first (which removes locally saved sessions). Configure a persistent protected signing key before relying on Android in-place updates.
+- Validation must include the hosted multi-platform package workflow. This environment cannot render Android on a physical device; verify the status-bar inset and APK install/update behavior on a real Android handset before calling those device-specific behaviors confirmed.
+
 ## TerraDrive 0.2.5 — include the actual macOS and Windows mount command
 
 - Fixed the root cause shown in the macOS screenshot: the bundled rclone was built without its `cmount` build tag, so rclone did not contain the `mount` command. macOS and Windows require this tag; Windows uses rclone’s supported CGO-disabled build, while macOS now enables CGO, fetches a pinned set of public macFUSE FUSE headers for compile-time use, and builds with `-tags cmount`; it does not package the driver.

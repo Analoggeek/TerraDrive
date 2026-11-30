@@ -25,7 +25,10 @@ declare global {
 
   interface Window {
     terraDesktop?: {
-      getAppInfo: () => Promise<{ version: string; platform: string; mountDriver: string; driverInstalled: boolean }>;
+      getAppInfo: () => Promise<{ version: string; platform: string; arch: string; mountDriver: string; driverInstalled: boolean }>;
+      downloadUpdate: (url: string) => Promise<{ ready: boolean }>;
+      openDownloadedUpdate: () => Promise<void>;
+      onUpdateProgress: (listener: (progress: { received: number; total: number }) => void) => () => void;
       openSetup: (driver: string) => Promise<void>;
       openMountFolder: (accountId: string) => Promise<void>;
       onCommand: (listener: (command: string) => void) => () => void;

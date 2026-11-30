@@ -1,5 +1,8 @@
 const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, shell } = require('electron');
 const fs = require('node:fs/promises');
+const { createWriteStream } = require('node:fs');
+const { Readable, Transform } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const path = require('node:path');
 const { AccountStore } = require('./account-store.cjs');
 const { MountedFiles } = require('./file-service.cjs');
@@ -97,8 +100,60 @@ function createWindow() {
   }
 }
 
+let completedUpdatePath = null;
+let updateDownloadBusy = false;
+ipcMain.handle('updates:download', async (_event, inputUrl) => {
+  if (updateDownloadBusy) throw new Error('An update download is already in progress.');
+  let source;
+  try { source = new URL(inputUrl); } catch { throw new Error('Invalid update download URL.'); }
+  if (source.protocol !== 'https:' || source.hostname !== 'github.com' || !source.pathname.startsWith('/Analoggeek/TerraDrive/releases/download/')) {
+    throw new Error('Only official TerraDrive GitHub release downloads are allowed.');
+  }
+  const extension = path.extname(source.pathname).toLowerCase();
+  const allowedExtension = process.platform === 'win32' ? '.exe' : process.platform === 'darwin' ? '.dmg' : '.appimage';
+  if (extension !== allowedExtension) throw new Error('The update package does not match this operating system.');
+  const filename = path.basename(decodeURIComponent(source.pathname));
+  if (!/^TerraDrive[-A-Za-z0-9.]+\.(exe|dmg|appimage)$/i.test(filename)) throw new Error('Unexpected update filename.');
+  updateDownloadBusy = true;
+  const destinationDirectory = path.join(app.getPath('downloads'), 'TerraDrive Updates');
+  const destination = path.join(destinationDirectory, filename);
+  try {
+    await fs.mkdir(destinationDirectory, { recursive: true });
+    const response = await fetch(source, { headers: { 'User-Agent': `TerraDrive/${app.getVersion()}` } });
+    const finalUrl = new URL(response.url);
+    if (!response.ok || !response.body || !['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com'].includes(finalUrl.hostname)) {
+      throw new Error(`Update download failed (HTTP ${response.status}).`);
+    }
+    const total = Number(response.headers.get('content-length')) || 0;
+    let received = 0;
+    const progress = new Transform({ transform(chunk, _encoding, callback) {
+      received += chunk.length;
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('updates:progress', { received, total });
+      callback(null, chunk);
+    } });
+    await pipeline(Readable.fromWeb(response.body), progress, createWriteStream(destination, { flags: 'w', mode: 0o600 }));
+    await fs.chmod(destination, process.platform === 'linux' ? 0o700 : 0o600);
+    completedUpdatePath = destination;
+    await fs.writeFile(path.join(app.getPath('userData'), 'completed-update.json'), JSON.stringify({ path: destination }), { mode: 0o600 });
+    if (Notification.isSupported()) {
+      const notification = new Notification({ title: 'TerraDrive update downloaded', body: 'The installer is ready. Open it and approve the operating system install prompt.' });
+      notification.on('click', () => { if (completedUpdatePath) void shell.openPath(completedUpdatePath); });
+      notification.show();
+    }
+    return { ready: true };
+  } catch (error) {
+    await fs.rm(destination, { force: true }).catch(() => undefined);
+    throw error;
+  } finally { updateDownloadBusy = false; }
+});
+ipcMain.handle('updates:open', async () => {
+  if (!completedUpdatePath) throw new Error('Download an update before opening the installer.');
+  const message = await shell.openPath(completedUpdatePath);
+  if (message) throw new Error(`Could not open installer: ${message}`);
+});
 ipcMain.handle('app:info', () => ({
   version: app.getVersion(),
+  arch: process.arch,
   platform: process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : 'Linux',
   mountDriver: process.platform === 'darwin' ? 'macFUSE' : process.platform === 'win32' ? 'WinFsp' : 'FUSE 3',
   driverInstalled: driveController.mountDriverStatus(),
@@ -151,6 +206,15 @@ app.whenReady().then(async () => {
   app.setAppUserModelId('com.terradrive.desktop');
   const userData = app.getPath('userData');
   preferencesPath = path.join(userData, 'preferences.json');
+  try {
+    const marker = JSON.parse(await fs.readFile(path.join(userData, 'completed-update.json'), 'utf8'));
+    const downloadsRoot = path.resolve(app.getPath('downloads'), 'TerraDrive Updates');
+    const updatePath = typeof marker.path === 'string' ? path.resolve(marker.path) : '';
+    if (updatePath && path.dirname(updatePath) === downloadsRoot && /^TerraDrive[-A-Za-z0-9.]+\.(exe|dmg|appimage)$/i.test(path.basename(updatePath))) {
+      await fs.access(updatePath);
+      completedUpdatePath = updatePath;
+    }
+  } catch { completedUpdatePath = null; }
   const store = new AccountStore(userData);
   driveController = new RcloneController({ store, resourcesPath: process.resourcesPath, appPath: userData });
   fileService = new MountedFiles({ store, isMounted: (accountId) => driveController.mounts.has(accountId) });

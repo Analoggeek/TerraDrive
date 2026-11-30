@@ -292,7 +292,7 @@ h1 span { color: #a8baad; font-weight: 400; }
 .nav-mobile-label { display: none; }
 @media (max-width: 780px) {
   body:has(.android-native) { min-width: 0; }
-  .android-native.app-shell { display: block; width: 100%; height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+  .android-native.app-shell { display: block; width: 100%; height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; box-sizing: border-box; padding-top: max(env(safe-area-inset-top, 0px), 4px); }
   .android-native .sidebar { position: fixed; z-index: 15; left: 0; right: 0; bottom: 0; width: 100%; height: calc(66px + env(safe-area-inset-bottom, 0px)); min-height: 0; flex: none; display: block; padding: 5px 6px calc(5px + env(safe-area-inset-bottom, 0px)); border: 0; border-top: 1px solid #2b362f; background: #151d18; }
   .android-native .sidebar > .brand,
   .android-native .sidebar > .workspace-label,
@@ -307,7 +307,7 @@ h1 span { color: #a8baad; font-weight: 400; }
   .android-native .nav-item.active { color: #d9f2c9; background: #243329; box-shadow: none; }
   .android-native .nav-count { display: none; }
   .android-native .main-area { width: 100%; height: 100%; min-height: 0; display: flex; flex-direction: column; }
-  .android-native .topbar { height: 62px; min-height: 62px; flex: none; justify-content: space-between; padding: 0 17px; gap: 12px; border-bottom-color: #29342e; background: #131a16; }
+  .android-native .topbar { height: 62px; min-height: 62px; flex: none; justify-content: space-between; padding: max(0px, env(safe-area-inset-top, 0px)) 17px 0; gap: 12px; border-bottom-color: #29342e; background: #131a16; }
   .android-native .mobile-brand { display: flex; align-items: center; gap: 8px; flex: none; padding: 0; border: 0; background: none; cursor: pointer; }
   .android-native .mobile-brand .brand-mark { width: 25px; height: 24px; gap: 2px; }
   .android-native .mobile-brand .brand-mark span { width: 6px; }
@@ -447,3 +447,15 @@ h1 span { color: #a8baad; font-weight: 400; }
   .android-native .driver-notice .text-action { margin-left: 0; font-size: 10px; }
   .android-native .shortcut-row { align-items: flex-start; }
 }
+
+.update-card { margin-top: 14px; padding: 17px; }
+.update-card .settings-card-heading { margin-bottom: 14px; }
+.update-card .update-message { margin: 0 0 10px; color: #cbd7ce; font-size: 12px; line-height: 1.55; }
+.update-card .update-note { margin: 0 0 12px; color: #a9b6ac; font-size: 11px; line-height: 1.55; }
+.update-card .update-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.update-card .update-actions a { text-decoration: none; }
+.update-card small { display: block; margin-top: 10px; color: #8d9b92; font-size: 10px; line-height: 1.5; }
+.update-card .button-primary, .update-card .button-dark { min-height: 36px; height: auto; padding: 8px 11px; border-radius: 9px; font-size: 11px; }
+.update-progress { display: flex; align-items: center; gap: 10px; margin: 10px 0 12px; color: #cbd7ce; font-size: 11px; }
+.update-progress progress { display: block; flex: 1; width: 100%; height: 7px; accent-color: var(--green); }
+.update-progress span { min-width: 62px; text-align: right; font-variant-numeric: tabular-nums; }

@@ -9,6 +9,9 @@ interface TerraMobileBridge {
   removeAccount(payload: { accountId: string }): Promise<void>;
   setMounted(payload: { accountId: string; mounted: boolean }): Promise<void>;
   openFiles(): Promise<void>;
+  requestUpdateNotifications(): Promise<{ granted: boolean }>;
+  downloadUpdate(payload: { url: string; version: string }): Promise<{ downloadId: number }>;
+  getUpdateStatus(): Promise<{ status: 'idle' | 'downloading' | 'ready' | 'error' | 'paused'; downloaded?: number; total?: number }>;
 }
 
 export const androidDrive = registerPlugin<TerraMobileBridge>('TerraMobile');

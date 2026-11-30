@@ -2,6 +2,13 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('terraDesktop', {
   getAppInfo: () => ipcRenderer.invoke('app:info'),
+  downloadUpdate: (url) => ipcRenderer.invoke('updates:download', url),
+  openDownloadedUpdate: () => ipcRenderer.invoke('updates:open'),
+  onUpdateProgress: (listener) => {
+    const handler = (_event, progress) => listener(progress);
+    ipcRenderer.on('updates:progress', handler);
+    return () => ipcRenderer.removeListener('updates:progress', handler);
+  },
   openSetup: (driver) => ipcRenderer.invoke('system:open-setup', driver),
   openMountFolder: (accountId) => ipcRenderer.invoke('files:reveal', accountId),
   onCommand: (listener) => {

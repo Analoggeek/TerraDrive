@@ -7,8 +7,8 @@ android {
         applicationId "com.terradrive.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 7
-        versionName "0.2.5"
+        versionCode 8
+        versionName "0.2.6"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -23,8 +23,20 @@ android {
             keepDebugSymbols += ['**/libterradrive_rclone.so']
         }
     }
+    signingConfigs {
+        releaseUpload {
+            def releaseStore = System.getenv('TERRADRIVE_KEYSTORE_PATH')
+            if (releaseStore) {
+                storeFile file(releaseStore)
+                storePassword System.getenv('TERRADRIVE_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('TERRADRIVE_KEY_ALIAS')
+                keyPassword System.getenv('TERRADRIVE_KEY_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
+            signingConfig System.getenv('TERRADRIVE_KEYSTORE_PATH') ? signingConfigs.releaseUpload : signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
