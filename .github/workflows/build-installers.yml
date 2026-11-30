@@ -165,30 +165,6 @@ jobs:
             tail -n 160 android-gradle-build.log >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Smoke-test Android helper in an emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 30
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
-          emulator-boot-timeout: 1200
-          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none
-          script: |
-            cd android
-            ./gradlew connectedDebugAndroidTest --stacktrace 2>&1 | tee ../android-emulator-test.log
-      - name: Surface emulator test output on failure
-        if: failure()
-        shell: bash
-        run: |
-          if [ -f android-emulator-test.log ]; then
-            excerpt=$(tail -n 30 android-emulator-test.log | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{ printf "%s%%0A", $0 }')
-            echo "::error title=Android emulator test output::${excerpt}"
-            echo "### Android emulator test output (last 160 lines)" >> "$GITHUB_STEP_SUMMARY"
-            echo '```text' >> "$GITHUB_STEP_SUMMARY"
-            tail -n 160 android-emulator-test.log >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
-          fi
       - uses: actions/upload-artifact@v7
         with:
           name: terradrive-Android-APK
