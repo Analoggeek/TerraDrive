@@ -351,6 +351,9 @@ class RcloneController {
     if (/401|unauthori[sz]ed|session.{0,20}(expired|invalid)|invalid.{0,20}(cookie|session)|login required/i.test(text)) {
       return 'TeraBox rejected this session. Reconnect the account with a current NDUS value from its browser session.';
     }
+    if (/unknown command.{0,40}mount|mount.{0,40}unknown command/i.test(text)) {
+      return `This rclone helper was built without the operating system mount command. Install the latest TerraDrive build and try again.${detailSuffix}`;
+    }
     if (/device or resource busy|already mounted|mountpoint.{0,40}(not empty|busy)|mount path.{0,30}(busy|not empty)/i.test(text)) {
       return `The mount location is already in use. Unmount the old drive or choose an empty mount folder, then retry.${detailSuffix}`;
     }

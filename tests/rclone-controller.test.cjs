@@ -21,6 +21,8 @@ test('distinguishes mount-driver failures from rejected sessions', () => {
   assert.match(makeController('win32').mountPrerequisiteMessage('WinFsp driver unavailable'), /WinFsp/i);
   assert.match(makeController('linux').mountPrerequisiteMessage('FUSE permission denied'), /FUSE 3/i);
   assert.match(makeController('darwin').mountPrerequisiteMessage('401 unauthorized'), /rejected this session/i);
+  assert.match(makeController('darwin').mountPrerequisiteMessage('Fatal error: unknown command "mount" for "rclone"'), /built without the operating system mount command/i);
+  assert.match(makeController('win32').mountPrerequisiteMessage('Fatal error: unknown command "mount" for "rclone"'), /built without the operating system mount command/i);
   const detailed = makeController('darwin').mountPrerequisiteMessage('ERROR: macFUSE mount failed: ndus=secret-value cookie=secret-cookie');
   assert.match(detailed, /Privacy & Security/i);
   assert.doesNotMatch(detailed, /secret-value|secret-cookie/i);

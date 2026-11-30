@@ -42,8 +42,13 @@ const targets = androidBuild
       },
     ]
   : process.platform === 'darwin'
-    ? [{ goos: 'darwin', goarch: 'arm64' }, { goos: 'darwin', goarch: 'amd64' }]
-    : [{ goos: process.platform === 'win32' ? 'windows' : process.platform, goarch: process.arch === 'arm64' ? 'arm64' : 'amd64' }];
+    ? [
+        { goos: 'darwin', goarch: 'arm64', cgo: true, tags: ['cmount'] },
+        { goos: 'darwin', goarch: 'amd64', cgo: true, tags: ['cmount'] },
+      ]
+    : process.platform === 'win32'
+      ? [{ goos: 'windows', goarch: process.arch === 'arm64' ? 'arm64' : 'amd64', tags: ['cmount'] }]
+      : [{ goos: process.platform, goarch: process.arch === 'arm64' ? 'arm64' : 'amd64' }];
 
 for (const target of targets) {
   const folder = `${target.goos}-${target.goarch === 'amd64' ? 'x64' : target.goarch}`;
@@ -53,10 +58,17 @@ for (const target of targets) {
   console.log(`Building TeraBox-enabled rclone ${version} for ${folder}`);
   const buildEnv = { ...process.env, GOOS: target.goos, GOARCH: target.goarch, CGO_ENABLED: target.cgo ? '1' : '0' };
   if (target.cc) buildEnv.CC = target.cc;
-  run('go', ['build', '-trimpath', '-buildvcs=false', '-o', output, '.'], {
-    cwd: work,
-    env: buildEnv,
-  });
+  const buildArgs = ['build', '-trimpath', '-buildvcs=false'];
+  if (target.tags?.length) buildArgs.push('-tags', target.tags.join(','));
+  buildArgs.push('-o', output, '.');
+  run('go', buildArgs, { cwd: work, env: buildEnv });
+
+  const hostGoos = process.platform === 'win32' ? 'windows' : process.platform;
+  const hostGoarch = process.arch === 'x64' ? 'amd64' : process.arch;
+  if (!androidBuild && target.goos === hostGoos && target.goarch === hostGoarch) {
+    run(output, ['mount', '--help']);
+    console.log(`Verified that ${folder} rclone includes its mount command.`);
+  }
 }
 
 console.log(androidBuild
