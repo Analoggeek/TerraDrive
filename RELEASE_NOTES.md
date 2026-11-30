@@ -1,23 +1,23 @@
-## TerraDrive 0.1.0 — Desktop preview release
+## TerraDrive 0.2.0 — Android Files integration preview
 
-TerraDrive is an unofficial desktop client intended to connect a user's own TeraBox browser session to a separate virtual drive. This release is provided for evaluation; TeraBox uses undocumented endpoints that may change without notice.
+TerraDrive 0.2.0 adds an Android Storage Access Framework provider alongside the Windows, macOS, and Linux desktop installers. On Android, each verified TeraBox account appears as an independent storage location in the system document picker and apps that support Android Open/Save dialogs.
 
-### Downloads
+### Android capabilities
 
-- Windows x64: `TerraDrive-Setup-0.1.0-x64.exe`
-- macOS x64: `TerraDrive-0.1.0-x64.dmg`
-- macOS Apple silicon: `TerraDrive-0.1.0-arm64.dmg`
-- Linux x64: `TerraDrive-0.1.0-x86_64.AppImage` or `TerraDrive-0.1.0-amd64.deb`
+- Add separate TeraBox accounts through the app; verify the NDUS browser session before saving.
+- Encrypt each session with its own Android Keystore AES-GCM key; remove that key when an account is removed.
+- Browse folders, open/download files, create folders/files, upload, rename, move, and delete through the Android document provider.
+- Include ARM64 and x86_64 rclone helpers in the installable debug-signed APK.
 
-### Before connecting
+### Desktop installers
 
-- Install WinFsp on Windows, macFUSE on macOS, or FUSE 3 on Linux. These system filesystem drivers are not bundled by TerraDrive.
-- The desktop app attempts to mount each account immediately after its session is verified. A mount will only succeed when its required system driver is installed and permitted by the OS.
-- A browser `ndus` session is password-equivalent. Enter it only into the local desktop app; never post it in a chat, issue, or screenshot.
-- Saved sessions use the operating-system credential store. The unofficial backend and live TeraBox compatibility have not been independently guaranteed.
+- Windows x64: `TerraDrive-Setup-0.2.0-x64.exe`
+- macOS Intel: `TerraDrive-0.2.0-x64.dmg`
+- macOS Apple silicon: `TerraDrive-0.2.0-arm64.dmg`
+- Linux x64: `TerraDrive-0.2.0-amd64.deb` and `TerraDrive-0.2.0-x86_64.AppImage`
 
-### Status and limitations
+### Important limitations
 
-These installers were produced by the cross-platform CI build. They are not code-signed/notarized. macOS may require a user to approve the app manually, and Windows may display an unsigned-app warning. The Android APK is a UI preview and is not included in this desktop release; it does not connect to TeraBox or mount Android storage.
+TeraBox support is unofficial and uses undocumented web endpoints; compatibility can change without notice. Live account and physical-device file-manager operations have not yet been independently verified. The Android package is debug-signed for direct sideloading, not signed for Play Store distribution; replacing it with a future key-signed build may require uninstalling it first. Desktop builds remain unsigned and macOS builds are not notarized. Install WinFsp, macFUSE, or FUSE 3 as appropriate before mounting a desktop drive.
 
-See the README and THIRD_PARTY_NOTICES.md for setup, privacy, and license information.
+Only use sessions for accounts you own or are authorized to access. Never share an NDUS session value.

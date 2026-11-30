@@ -79,7 +79,6 @@ public final class TerraDocumentsProvider extends DocumentsProvider {
                 row.add(DocumentsContract.Root.COLUMN_TITLE, "TerraDrive · " + account.optString("email", "TeraBox"));
                 row.add(DocumentsContract.Root.COLUMN_FLAGS,
                         DocumentsContract.Root.FLAG_SUPPORTS_CREATE
-                                | DocumentsContract.Root.FLAG_SUPPORTS_SEARCH
                                 | DocumentsContract.Root.FLAG_SUPPORTS_IS_CHILD);
                 row.add(DocumentsContract.Root.COLUMN_ICON, com.terradrive.mobile.R.mipmap.ic_launcher);
                 row.add(DocumentsContract.Root.COLUMN_SUMMARY, "Private TeraBox session · Android Files");
