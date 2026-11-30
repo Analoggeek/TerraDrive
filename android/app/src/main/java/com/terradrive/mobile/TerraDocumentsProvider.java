@@ -217,7 +217,7 @@ public final class TerraDocumentsProvider extends DocumentsProvider {
                     rclone.run(id.accountId, "copyto", local.getAbsolutePath(), rclone.remotePath(id.accountId, id.path));
                     notifyDocumentChanges(id.accountId, parentPath(id.path));
                 } catch (Exception exception) {
-                    throw new IOException("Upload to TeraBox failed. Check the session and network, then try again.");
+                    android.util.Log.e("TerraDrive", "Upload to TeraBox failed; check the saved session and network.");
                 } finally {
                     local.delete();
                 }
