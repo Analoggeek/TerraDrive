@@ -1,7 +1,7 @@
 ## TerraDrive 0.2.5 — include the actual macOS and Windows mount command
 
 - Fixed the root cause shown in the macOS screenshot: the bundled rclone was built without its `cmount` build tag, so rclone did not contain the `mount` command. macOS and Windows require this tag; Windows uses rclone’s supported CGO-disabled build, while macOS now enables CGO, fetches a pinned set of public macFUSE FUSE headers for compile-time use, and builds with `-tags cmount`; it does not package the driver.
-- The native build now runs `rclone mount --help` on its host target and fails the installer job if mount support is missing, preventing another package without the command.
+- The native build now runs `rclone mount --help` on its host target and fails the installer job if mount support is missing, preventing another package without the command. macOS CI builds both architectures on the Intel runner, with a native x64 command check and arm64 cross-build.
 - Kept the mount-confirmation/stability checks and private local diagnostics from v0.2.4. If an older/mismatched helper is encountered, TerraDrive now reports the missing mount command explicitly.
 - Linux and Android build paths are unchanged. Windows, macOS, and Linux installer builds plus live physical-drive behavior still need real-device verification; the macOS/Windows command is now verified during native packaging.
 
