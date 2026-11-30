@@ -14,6 +14,15 @@ test('rejects empty or config-injection session values', () => {
   assert.throws(() => normalizeSession('token; arbitrary=config'));
 });
 
+test('distinguishes mount-driver failures from rejected sessions', () => {
+  const { RcloneController } = require('../desktop/rclone-controller.cjs');
+  const makeController = (platform) => new RcloneController({ store: {}, resourcesPath: '', appPath: '', platform });
+  assert.match(makeController('darwin').mountPrerequisiteMessage('macFUSE system extension was blocked'), /macFUSE.*approved/i);
+  assert.match(makeController('win32').mountPrerequisiteMessage('WinFsp driver unavailable'), /WinFsp/i);
+  assert.match(makeController('linux').mountPrerequisiteMessage('FUSE permission denied'), /FUSE 3/i);
+  assert.match(makeController('darwin').mountPrerequisiteMessage('401 unauthorized'), /rejected this session/i);
+});
+
 test('parses JSON quota and rclone human-readable quota output', () => {
   assert.deepEqual(parseQuota('{"total":1099511627776,"used":2684354560}'), {
     totalBytes: 1099511627776,

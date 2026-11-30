@@ -72,6 +72,16 @@ class AccountStore {
     return safe;
   }
 
+  async updateQuota(accountId, quota) {
+    const accounts = await this.readAll();
+    const index = accounts.findIndex((item) => item.id === accountId);
+    if (index < 0) throw new Error('Drive account not found.');
+    accounts[index] = { ...accounts[index], quota, quotaUpdatedAt: new Date().toISOString() };
+    await this.writeAll(accounts);
+    const { encryptedSession: _secret, ...safe } = accounts[index];
+    return safe;
+  }
+
   async remove(accountId) {
     const accounts = await this.readAll();
     const next = accounts.filter((item) => item.id !== accountId);

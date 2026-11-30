@@ -160,9 +160,23 @@ class RcloneController {
     return accounts.map((account) => ({ ...account, mounted: this.mounts.has(account.id) }));
   }
 
+  async refreshQuota(accountId) {
+    const sessionCookie = await this.store.getSession(accountId);
+    const quota = await this.verifySession(accountId, sessionCookie);
+    if (!quota) throw new Error('The TeraBox service did not return quota information.');
+    return this.store.updateQuota(accountId, quota);
+  }
+
+  mountDriverStatus() {
+    if (this.platform === 'darwin') return fsSync.existsSync('/Library/Filesystems/macfuse.fs');
+    if (this.platform === 'win32') return fsSync.existsSync('C:\\Program Files (x86)\\WinFsp\\bin\\winfsp-x64.dll') || fsSync.existsSync('C:\\Program Files\\WinFsp\\bin\\winfsp-x64.dll');
+    try { fsSync.accessSync('/dev/fuse', fsSync.constants.R_OK | fsSync.constants.W_OK); return true; } catch { return false; }
+  }
+
   async mountAccount(accountId) {
     if (this.mounts.has(accountId)) return { mounted: true };
     const account = await this.store.get(accountId);
+    if (!this.mountDriverStatus()) throw new Error(this.mountPrerequisiteMessage());
     const sessionCookie = await this.store.getSession(accountId);
     const binaryPath = this.getBinaryPath();
     const config = await this.writeTemporaryConfig(accountId, sessionCookie);
@@ -203,7 +217,7 @@ class RcloneController {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        reject(new Error(this.mountPrerequisiteMessage()));
+        reject(new Error(this.mountPrerequisiteMessage(stderr)));
       };
       const timer = setTimeout(() => {
         if (child.exitCode !== null) fail();
@@ -233,10 +247,18 @@ class RcloneController {
     }
   }
 
-  mountPrerequisiteMessage() {
-    if (this.platform === 'win32') return 'Could not mount the drive. Install WinFsp, then try again.';
-    if (this.platform === 'darwin') return 'Could not mount the drive. Install and approve macFUSE, then try again.';
-    return 'Could not mount the drive. Install FUSE 3 and ensure your user can mount filesystems.';
+  mountPrerequisiteMessage(output = '') {
+    if (/401|unauthori[sz]ed|session.{0,20}(expired|invalid)|invalid.{0,20}(cookie|session)|login required/i.test(output)) {
+      return 'TeraBox rejected this session. Reconnect the account with a current NDUS value from its browser session.';
+    }
+    if (/macfuse|osxfuse|fuse|extension|kernel|operation not permitted|permission denied/i.test(output)) {
+      if (this.platform === 'darwin') return 'macFUSE is missing or has not been approved by macOS. Install it, allow the system software in Privacy & Security, restart if asked, then retry.';
+      if (this.platform === 'win32') return 'WinFsp is missing or could not start. Install WinFsp, restart TerraDrive, then retry.';
+      return 'FUSE 3 is missing or inaccessible. Install fuse3 and ensure this user can access /dev/fuse.';
+    }
+    if (this.platform === 'darwin') return 'The macOS mount failed. Check macFUSE approval, mount-folder permissions, and the current TeraBox session.';
+    if (this.platform === 'win32') return 'The Windows mount failed. Check WinFsp, available drive letters, and the current TeraBox session.';
+    return 'The Linux mount failed. Check FUSE 3, /dev/fuse permissions, and the current TeraBox session.';
   }
 
   async unmountAccount(accountId) {
