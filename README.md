@@ -1,6 +1,6 @@
 # TerraDrive
 
-A clean-room, cross-platform desktop starter for a calm cloud-drive workspace. This repository did not contain the original application's source; this implementation is new code based on the public v0.3.1 release notes and a read-only inspection of its Windows installer.
+A clean-room, cross-platform desktop starter for a session-backed TeraBox virtual drive. The intended product flow is: authenticate with the user's own browser session, then mount the user's cloud storage as a filesystem drive so file-manager operations reach the cloud. This repository did not contain the original application's source; this implementation is new code based on the user's described workflow, public v0.3.1 release notes, and read-only inspection of the Windows installer.
 
 ## Current status
 
@@ -13,7 +13,7 @@ The desktop UI currently provides:
 - A clearly marked sample workspace; it makes no cloud requests and does not ask for account credentials.
 - A secure Electron shell with context isolation, sandboxing, and no renderer Node access.
 
-**Not implemented yet:** account authentication, live listing/upload/download/delete/move/copy, cache management, crash recovery, or virtual-drive mounting. Do not enter account credentials into this preview. A verified and maintainable provider integration is needed before enabling those operations. Windows, macOS, and Linux also require separate native filesystem/mount implementations and the appropriate platform drivers/permissions.
+**Not implemented yet:** validating/storing the browser session, live listing/upload/download/delete/move/copy, cache management, crash recovery, or virtual-drive mounting. Do not enter account credentials into this preview. `src/services/drive-contract.ts` defines the intended session-vault, cloud-provider, and mount boundaries; these are contracts only, not a working connector. A verified provider integration is needed before enabling operations. Windows, macOS, and Linux also require separate native filesystem/mount implementations and the appropriate platform drivers/permissions (for example, WinFsp on Windows and FUSE-compatible drivers on macOS/Linux).
 
 ## Development
 

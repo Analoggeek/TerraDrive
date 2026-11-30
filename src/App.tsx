@@ -101,7 +101,7 @@ function App() {
         <div className="sidebar-bottom">
           <div className="connection-card">
             <span className="connection-icon"><CloudOff size={16} /></span>
-            <div><b>Not connected</b><small>Cloud account unavailable</small></div>
+            <div><b>Drive not mounted</b><small>Browser session required</small></div>
             <span className="status-dot" />
           </div>
           <button className="help-link" onClick={() => setDialog(true)}><CircleHelp size={16} /> Help & connection info</button>
@@ -124,7 +124,7 @@ function App() {
         </header>
 
         <div className="page-scroll">
-          <div className="preview-banner"><span className="banner-icon"><Sparkles size={16} /></span><span><b>Preview workspace</b> — sample files and storage figures only. No cloud account is connected.</span><button onClick={() => setDialog(true)}>How it works <ArrowRight size={14} /></button></div>
+          <div className="preview-banner"><span className="banner-icon"><Sparkles size={16} /></span><span><b>Preview workspace</b> — sample data only. Session sign-in and file-manager mounting are not enabled yet.</span><button onClick={() => setDialog(true)}>How it works <ArrowRight size={14} /></button></div>
           {page === 'overview' && <Overview goToFiles={goToFiles} goToSettings={() => setPage('settings')} openConnect={() => setDialog(true)} />}
           {page === 'files' && <FilesPage files={filteredFiles} query={query} folder={folder} setFolder={setFolder} />}
           {page === 'transfers' && <TransfersPage openConnect={() => setDialog(true)} />}
@@ -141,12 +141,12 @@ function App() {
 function Overview({ goToFiles, goToSettings, openConnect }: { goToFiles: () => void; goToSettings: () => void; openConnect: () => void }) {
   return (
     <section className="content-wrap">
-      <div className="welcome-row"><div><div className="eyebrow">MONDAY, NOVEMBER 30, 2026 <span className="eyebrow-line" /></div><h1>Your files, <span>in a calmer place.</span></h1><p className="intro-copy">One clear view of your cloud files, transfers, and storage.</p></div><button className="button-primary" onClick={openConnect}><Cloud size={17} /> Connect cloud</button></div>
+      <div className="welcome-row"><div><div className="eyebrow">TERABOX VIRTUAL DRIVE <span className="eyebrow-line" /></div><h1>Your 1 TB drive, <span>right in File Manager.</span></h1><p className="intro-copy">Connect your browser session, mount the cloud drive, and work with files from your computer.</p></div><button className="button-primary" onClick={openConnect}><Cloud size={17} /> Connect cloud</button></div>
 
       <div className="overview-grid">
         <div className="overview-main">
           <div className="storage-hero panel">
-            <div className="storage-hero-copy"><div className="section-kicker"><HardDrive size={15} /> STORAGE OVERVIEW</div><h2>Your space at a glance</h2><p>Keep track of your cloud storage from one place.</p><div className="storage-total"><strong>128 <small>GB</small></strong><span>used of 1 TB</span></div><div className="hero-track"><span /></div><div className="storage-breakdown"><span><i className="legend green" />Files <b>96 GB</b></span><span><i className="legend blue" />Cache <b>32 GB</b></span><span><i className="legend gray" />Available <b>872 GB</b></span></div></div>
+            <div className="storage-hero-copy"><div className="section-kicker"><HardDrive size={15} /> TERABOX STORAGE <span className="preview-label">PREVIEW</span></div><h2>Your cloud drive, mounted like a disk</h2><p>In the connected build, files saved to the mounted path will go to your TeraBox account.</p><div className="storage-total"><strong>128 <small>GB</small></strong><span>used of 1 TB</span></div><div className="hero-track"><span /></div><div className="storage-breakdown"><span><i className="legend green" />Files <b>96 GB</b></span><span><i className="legend blue" />Cache <b>32 GB</b></span><span><i className="legend gray" />Available <b>872 GB</b></span></div></div>
             <div className="ring-wrap"><div className="storage-ring"><div><strong>13%</strong><span>used</span></div></div><div className="ring-caption"><span className="ring-check"><Check size={12} /></span>Storage looks good</div></div>
           </div>
 
@@ -160,7 +160,7 @@ function Overview({ goToFiles, goToSettings, openConnect }: { goToFiles: () => v
         </div>
 
         <aside className="overview-side">
-          <div className="connection-panel panel"><div className="side-panel-head"><span className="side-icon"><CloudOff size={18} /></span><span className="small-status">NOT CONNECTED</span></div><h3>Bring your cloud closer</h3><p>Connect a supported account to browse and manage your files here.</p><button className="button-dark" onClick={openConnect}>Set up connection <ArrowRight size={15} /></button><div className="privacy-note"><LockKeyhole size={14} /><span>Credentials should stay on your device.</span></div></div>
+          <div className="connection-panel panel"><div className="side-panel-head"><span className="side-icon"><CloudOff size={18} /></span><span className="small-status">DRIVE NOT MOUNTED</span></div><h3>Mount your TeraBox drive</h3><p>Use the session from your own browser to make cloud storage appear in your computer’s file manager.</p><button className="button-dark" onClick={openConnect}>Browser session setup <ArrowRight size={15} /></button><div className="mount-target"><HardDrive size={14} /><span><b>Virtual drive target</b><small>T: on Windows · /Volumes/TeraDrive on macOS · /mnt/terradrive on Linux</small></span></div><div className="privacy-note"><LockKeyhole size={14} /><span>A session cookie grants account access. Never share it.</span></div></div>
             <div className="activity-panel panel"><div className="side-heading"><h3>Recent activity</h3><button className="more-button" aria-label="More activity"><MoreHorizontal size={18} /></button></div><div className="activity-empty"><span className="activity-empty-icon"><Activity size={18} /></span><b>Nothing moving yet</b><p>Your recent cloud activity will show up here after connection.</p></div></div>
             <div className="tip-panel"><span className="tip-spark"><Sparkles size={16} /></span><div><b>A little tip</b><p>Choose what happens to local cache in Preferences.</p><button onClick={goToSettings}>Explore preferences <ArrowRight size={13} /></button></div></div>
         </aside>
@@ -202,7 +202,7 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (value: boo
 }
 
 function ConnectDialog({ onClose }: { onClose: () => void }) {
-  return <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="connect-dialog" role="dialog" aria-modal="true" aria-labelledby="connect-title"><button className="dialog-close" onClick={onClose} aria-label="Close"><X size={18} /></button><div className="dialog-mark"><Cloud size={23} /></div><div className="eyebrow">ACCOUNT SETUP <span className="eyebrow-line" /></div><h2 id="connect-title">Cloud connection is not ready yet</h2><p>This clean-room build has a desktop shell and sample workspace. A verified provider integration is still needed before account sign-in, file operations, or drive mounting can be enabled.</p><div className="dialog-checklist"><div><span><Check size={13} /></span> No account details are requested or stored</div><div><span><Check size={13} /></span> No network calls are made in preview mode</div><div><span><Check size={13} /></span> Files shown in the app are sample data only</div></div><div className="dialog-actions"><button className="button-dark" onClick={onClose}>Understood</button></div></section></div>;
+  return <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="connect-dialog" role="dialog" aria-modal="true" aria-labelledby="connect-title"><button className="dialog-close" onClick={onClose} aria-label="Close"><X size={18} /></button><div className="dialog-mark"><Cloud size={23} /></div><div className="eyebrow">ACCOUNT SETUP <span className="eyebrow-line" /></div><h2 id="connect-title">Session-based drive access is not wired yet</h2><p>The intended flow is to use your own browser session, validate it with TeraBox, then mount the 1 TB account as a virtual drive in File Manager. This preview has no verified provider or mount helper yet—do not paste a session cookie here.</p><div className="dialog-checklist"><div><span><Check size={13} /></span> A browser session cookie is a password-equivalent secret</div><div><span><Check size={13} /></span> This preview has no credential field and sends no requests</div><div><span><Check size={13} /></span> File-manager mounting will need OS-specific drivers</div></div><div className="dialog-actions"><button className="button-dark" onClick={onClose}>Understood</button></div></section></div>;
 }
 
 export default App;
