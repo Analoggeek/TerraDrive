@@ -1,3 +1,10 @@
+## TerraDrive 0.2.4 — stable mount confirmation and useful failure details
+
+- Fixed the macOS/Windows/Linux mount flow so TerraDrive no longer calls a drive “Mounted” just because rclone is still alive. It now waits for rclone’s mount-confirmation log and verifies the process remains up for a short stability window; failed startups are stopped and reported instead of leaving a brief ghost mount.
+- Preserved rclone’s startup diagnostics in a private per-account local log while keeping the detached process independent of the app, so stderr remains available without making app exit kill a mounted drive. The app shows a short redacted cause with driver guidance; session and cookie values are filtered from the displayed diagnostic.
+- Improved error classification for blocked macFUSE/WinFsp/FUSE setup, occupied mount paths, invalid mount options, and rejected sessions. The macFUSE Step 1 download and approval guidance remains in-app.
+- Added regression tests for stability gating, process reattachment, explicit unmount, and diagnostic redaction. Native macFUSE/WinFsp behavior still needs retesting on the affected computer; if the driver reports a new cause, TerraDrive now surfaces it rather than hiding it behind the generic message.
+
 ## TerraDrive 0.2.3 — macFUSE setup and persistent desktop mounts
 
 - macOS setup now has an in-app “Step 1 · Download macFUSE” action that opens the official macFUSE site, followed by clear install, system-approval, restart-if-requested, and retry steps. macFUSE remains a separately installed system component; TerraDrive cannot approve it for the user.

@@ -17,10 +17,13 @@ test('rejects empty or config-injection session values', () => {
 test('distinguishes mount-driver failures from rejected sessions', () => {
   const { RcloneController } = require('../desktop/rclone-controller.cjs');
   const makeController = (platform) => new RcloneController({ store: {}, resourcesPath: '', appPath: '', platform });
-  assert.match(makeController('darwin').mountPrerequisiteMessage('macFUSE system extension was blocked'), /macFUSE.*approved/i);
+  assert.match(makeController('darwin').mountPrerequisiteMessage('macFUSE system extension was blocked'), /macFUSE.*Privacy & Security/i);
   assert.match(makeController('win32').mountPrerequisiteMessage('WinFsp driver unavailable'), /WinFsp/i);
   assert.match(makeController('linux').mountPrerequisiteMessage('FUSE permission denied'), /FUSE 3/i);
   assert.match(makeController('darwin').mountPrerequisiteMessage('401 unauthorized'), /rejected this session/i);
+  const detailed = makeController('darwin').mountPrerequisiteMessage('ERROR: macFUSE mount failed: ndus=secret-value cookie=secret-cookie');
+  assert.match(detailed, /Privacy & Security/i);
+  assert.doesNotMatch(detailed, /secret-value|secret-cookie/i);
 });
 
 test('reattaches to the saved detached mount process instead of trying to mount twice', async (t) => {
@@ -50,7 +53,7 @@ test('starts a detached mount so app exit does not own its lifetime, and explici
   const os = require('node:os');
   const path = require('node:path');
   const { EventEmitter } = require('node:events');
-  const { PassThrough } = require('node:stream');
+  const { writeSync } = require('node:fs');
   const { RcloneController } = require('../desktop/rclone-controller.cjs');
   const appPath = await fs.mkdtemp(path.join(os.tmpdir(), 'terradrive-detached-test-'));
   t.after(() => fs.rm(appPath, { recursive: true, force: true }));
@@ -66,10 +69,9 @@ test('starts a detached mount so app exit does not own its lifetime, and explici
       child = new EventEmitter();
       child.pid = 789;
       child.exitCode = null;
-      child.stderr = new PassThrough();
       child.unref = () => { child.unreferenced = true; };
       child.kill = (signal) => { child.exitCode = 0; setImmediate(() => child.emit('exit', 0, signal)); return true; };
-      setImmediate(() => child.stderr.write('Mounting on local mount path'));
+      writeSync(options.stdio[2], 'INFO : TeraBox: Mounting on local mount path\\n');
       return child;
     },
   });
@@ -79,12 +81,49 @@ test('starts a detached mount so app exit does not own its lifetime, and explici
   controller.cleanTemporaryConfig = async () => undefined;
   assert.deepEqual(await controller.mountAccount(account.id), { mounted: true });
   assert.equal(spawnOptions.detached, true);
-  assert.equal(spawnOptions.stdio, 'ignore');
+  assert.equal(spawnOptions.stdio[0], 'ignore');
+  assert.equal(spawnOptions.stdio[1], 'ignore');
+  assert.equal(Number.isInteger(spawnOptions.stdio[2]), true);
   assert.equal(child.unreferenced, true);
   const registryText = await fs.readFile(path.join(appPath, 'mount-processes.v1.json'), 'utf8');
   assert.equal(registryText.includes('never-store-this-session'), false);
   assert.match(registryText, /account-456/);
   await controller.unmountAccount(account.id);
+  assert.deepEqual(await controller.readProcessRegistry(), []);
+});
+
+test('reports captured macOS driver failure instead of leaving a brief false mount', async (t) => {
+  const fs = require('node:fs/promises');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { EventEmitter } = require('node:events');
+  const { writeSync } = require('node:fs');
+  const { RcloneController } = require('../desktop/rclone-controller.cjs');
+  const appPath = await fs.mkdtemp(path.join(os.tmpdir(), 'terradrive-mount-error-test-'));
+  t.after(() => fs.rm(appPath, { recursive: true, force: true }));
+  const account = { id: 'account-789', email: 'test@example.com', mountPath: path.join(appPath, 'drive') };
+  const controller = new RcloneController({
+    store: { get: async () => account, getSession: async () => 'test-session' },
+    resourcesPath: appPath,
+    appPath,
+    platform: 'darwin',
+    spawnProcess: (_binary, _args, options) => {
+      const child = new EventEmitter();
+      child.pid = 999;
+      child.exitCode = null;
+      child.unref = () => undefined;
+      child.kill = () => true;
+      writeSync(options.stdio[2], 'ERROR : mount_osxfuse: operation not permitted\\n');
+      setImmediate(() => { child.exitCode = 1; child.emit('exit', 1, null); });
+      return child;
+    },
+  });
+  controller.mountDriverStatus = () => true;
+  controller.getBinaryPath = () => '/fake/rclone';
+  controller.writeTemporaryConfig = async () => ({ directory: path.join(appPath, 'temporary'), configPath: 'fake.conf', remote: 'tdaccount' });
+  controller.cleanTemporaryConfig = async () => undefined;
+  await assert.rejects(controller.mountAccount(account.id), /macFUSE.*Privacy & Security.*operation not permitted/i);
+  assert.equal(controller.mounts.has(account.id), false);
   assert.deepEqual(await controller.readProcessRegistry(), []);
 });
 

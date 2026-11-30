@@ -86,6 +86,19 @@ class RcloneController {
     } catch { return []; }
   }
 
+  async readMountLog(logPath, maxBytes = 16384) {
+    let handle;
+    try {
+      handle = await fs.open(logPath, 'r');
+      const { size } = await handle.stat();
+      const length = Math.min(size, maxBytes);
+      const buffer = Buffer.alloc(length);
+      await handle.read(buffer, 0, length, Math.max(0, size - length));
+      return buffer.toString('utf8');
+    } catch { return ''; }
+    finally { await handle?.close().catch(() => undefined); }
+  }
+
   async writeProcessRegistry(records) {
     await fs.mkdir(path.dirname(this.registryPath), { recursive: true });
     const tempPath = `${this.registryPath}.${process.pid}.${randomUUID()}.tmp`;
@@ -251,47 +264,66 @@ class RcloneController {
     ];
     if (this.platform === 'win32') args.push('--volname', `TeraBox - ${account.email}`);
 
-    const child = this.spawnProcess(binaryPath, args, { detached: true, windowsHide: true, stdio: 'ignore' });
+    const logPath = path.join(this.appPath, 'logs', `mount-${accountId}.log`);
+    await fs.mkdir(path.dirname(logPath), { recursive: true, mode: 0o700 });
+    if (this.platform !== 'win32') await fs.chmod(path.dirname(logPath), 0o700);
+    let logDescriptor;
+    let child;
+    try {
+      logDescriptor = fsSync.openSync(logPath, 'w', 0o600);
+      if (this.platform !== 'win32') fsSync.chmodSync(logPath, 0o600);
+      child = this.spawnProcess(binaryPath, args, { detached: true, windowsHide: true, stdio: ['ignore', 'ignore', logDescriptor] });
+    } finally {
+      if (logDescriptor !== undefined) fsSync.closeSync(logDescriptor);
+    }
     child.unref();
-    const entry = { child, pid: child.pid, ready: false, directory: config.directory, mountPath: account.mountPath };
+    const entry = { child, pid: child.pid, ready: false, directory: config.directory, mountPath: account.mountPath, logPath };
     this.mounts.set(accountId, entry);
     await this.saveMountProcess(accountId, child.pid, account.mountPath);
 
     await new Promise((resolve, reject) => {
-      let stderr = '';
       let settled = false;
+      let pollTimer;
+      let stabilityTimer;
+      const deadline = Date.now() + 15000;
+      const clearTimers = () => { clearTimeout(pollTimer); clearTimeout(stabilityTimer); };
       const finishReady = () => {
         if (settled) return;
         settled = true;
+        clearTimers();
         entry.ready = true;
         resolve();
       };
-      const fail = () => {
+      const fail = (output) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
-        reject(new Error(this.mountPrerequisiteMessage(stderr)));
+        clearTimers();
+        reject(new Error(this.mountPrerequisiteMessage(output)));
       };
-      const timer = setTimeout(() => {
-        if (child.exitCode !== null) fail();
-        else finishReady();
-      }, 3500);
-      child.stderr?.on('data', (data) => {
-        stderr = (stderr + data.toString()).slice(-8192);
-        if (/mounting on/i.test(stderr)) finishReady();
-      });
-      child.once('error', () => {
-        this.mounts.delete(accountId);
-        this.forgetMountProcess(accountId, child.pid).catch(() => undefined);
-        this.cleanTemporaryConfig(config.directory);
-        fail();
-      });
-      child.once('exit', () => {
+      const checkLog = async () => {
+        if (settled) return;
+        const output = await this.readMountLog(logPath);
+        if (child.exitCode !== null) { fail(output); return; }
+        if (/mounting on/i.test(output)) {
+          if (!stabilityTimer) {
+            stabilityTimer = setTimeout(async () => {
+              const finalOutput = await this.readMountLog(logPath);
+              if (child.exitCode !== null) fail(finalOutput);
+              else finishReady();
+            }, 1200);
+          }
+        }
+        if (Date.now() >= deadline) { fail(output); return; }
+        pollTimer = setTimeout(checkLog, 120);
+      };
+      child.once('error', async () => fail(await this.readMountLog(logPath)));
+      child.once('exit', async () => {
         if (this.mounts.get(accountId) === entry) this.mounts.delete(accountId);
-        this.forgetMountProcess(accountId, child.pid).catch(() => undefined);
-        this.cleanTemporaryConfig(config.directory);
-        fail();
+        await this.forgetMountProcess(accountId, child.pid).catch(() => undefined);
+        await this.cleanTemporaryConfig(config.directory);
+        fail(await this.readMountLog(logPath));
       });
+      void checkLog();
     });
 
     await this.cleanTemporaryConfig(config.directory);
@@ -309,17 +341,30 @@ class RcloneController {
   }
 
   mountPrerequisiteMessage(output = '') {
-    if (/401|unauthori[sz]ed|session.{0,20}(expired|invalid)|invalid.{0,20}(cookie|session)|login required/i.test(output)) {
+    const text = String(output);
+    const detail = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(-3).join(' ')
+      .replace(/\b(ndus|cookie|session(?:cookie)?|authorization|set-cookie)\s*[=:]\s*[^\s,;]+/gi, '$1=[redacted]')
+      .replace(/https?:\/\/[^\s]+/gi, '[service URL]')
+      .replace(/--config\s+[^\s]+/gi, '--config [hidden]')
+      .slice(-280);
+    const detailSuffix = detail ? ` Details: ${detail}` : '';
+    if (/401|unauthori[sz]ed|session.{0,20}(expired|invalid)|invalid.{0,20}(cookie|session)|login required/i.test(text)) {
       return 'TeraBox rejected this session. Reconnect the account with a current NDUS value from its browser session.';
     }
-    if (/macfuse|osxfuse|fuse|extension|kernel|operation not permitted|permission denied/i.test(output)) {
-      if (this.platform === 'darwin') return 'macFUSE is missing or has not been approved by macOS. Install it, allow the system software in Privacy & Security, restart if asked, then retry.';
-      if (this.platform === 'win32') return 'WinFsp is missing or could not start. Install WinFsp, restart TerraDrive, then retry.';
-      return 'FUSE 3 is missing or inaccessible. Install fuse3 and ensure this user can access /dev/fuse.';
+    if (/device or resource busy|already mounted|mountpoint.{0,40}(not empty|busy)|mount path.{0,30}(busy|not empty)/i.test(text)) {
+      return `The mount location is already in use. Unmount the old drive or choose an empty mount folder, then retry.${detailSuffix}`;
     }
-    if (this.platform === 'darwin') return 'The macOS mount failed. Check macFUSE approval, mount-folder permissions, and the current TeraBox session.';
-    if (this.platform === 'win32') return 'The Windows mount failed. Check WinFsp, available drive letters, and the current TeraBox session.';
-    return 'The Linux mount failed. Check FUSE 3, /dev/fuse permissions, and the current TeraBox session.';
+    if (/macfuse|osxfuse|fuse|extension|kernel|operation not permitted|permission denied|mount helper.*not available/i.test(text)) {
+      if (this.platform === 'darwin') return `macFUSE could not complete the mount. Check the macOS Privacy & Security approval, restart if prompted, and retry.${detailSuffix}`;
+      if (this.platform === 'win32') return `WinFsp could not complete the mount. Install/repair WinFsp, restart TerraDrive, and retry.${detailSuffix}`;
+      return `FUSE 3 could not complete the mount. Check fuse3 and /dev/fuse permissions.${detailSuffix}`;
+    }
+    if (/unknown option|invalid argument|unsupported/i.test(text)) {
+      return `The installed filesystem driver rejected a mount option. Update the system driver and TerraDrive, then retry.${detailSuffix}`;
+    }
+    if (this.platform === 'darwin') return `The macOS mount helper exited before a stable mount was confirmed. Check macFUSE approval, mount-folder permissions, and the current TeraBox session.${detailSuffix}`;
+    if (this.platform === 'win32') return `The Windows mount helper exited before a stable mount was confirmed. Check WinFsp, available drive letters, and the current TeraBox session.${detailSuffix}`;
+    return `The Linux mount helper exited before a stable mount was confirmed. Check FUSE 3, /dev/fuse permissions, and the current TeraBox session.${detailSuffix}`;
   }
 
   async unmountAccount(accountId) {
