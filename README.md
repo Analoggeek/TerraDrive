@@ -50,7 +50,7 @@ npm run build
 
 The web preview can be used without Go. Native mounts and installers require `build:native` and the platform prerequisites above.
 
-## Installers
+## Desktop installers
 
 Build on the target OS:
 
@@ -61,6 +61,12 @@ npm run dist:linux  # .AppImage and .deb, x64
 ```
 
 `.github/workflows/build-installers.yml` installs Node and Go, builds the open-source helper from pinned source, and uploads per-OS artifacts. No generated binaries are checked into Git. Production releases still need Windows code signing and Apple signing/notarization configured through CI secrets.
+
+## Android APK
+
+The Android target currently packages a clearly labelled companion **UI preview APK**. Android support for secure TeraBox sessions, live cloud-file operations, and system file-manager mounting has not been implemented; this APK must not be used to enter session cookies or treated as a functional cloud-drive client.
+
+The workflow builds `app-debug.apk` and uploads it as the `terradrive-Android-APK` artifact for 30 days. It is debug-signed for sideload testing, not a Play Store release. A production release needs a protected signing key and a separate Android storage/session implementation.
 
 ## TeraBox backend and notices
 

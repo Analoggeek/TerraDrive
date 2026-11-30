@@ -249,7 +249,7 @@ h1 span { color: #a8baad; font-weight: 400; }
 .session-error { margin-top: 12px; padding: 9px 10px; border: 1px solid #5d3d36; border-radius: 6px; color: #e1b6a9; background: #30231f; font-size: 9px; line-height: 1.5; }
 .session-form .dialog-actions { justify-content: space-between; margin-top: 3px; }
 .session-form .button-primary:disabled { cursor: wait; opacity: .6; }
-.dialog-checklist { display: grid; gap: 11px; margin: 19px 0 21px; padding: 15px; border: 1px solid #2d3931; border-radius: 8px; color: #b0bdb3; background: #1c2620; font-size: 9px; }.dialog-checklist div { display: flex; align-items: center; gap: 8px; }.dialog-checklist span { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: #c6edac; background: #344733; }.dialog-actions { display: flex; justify-content: flex-end; }.dialog-actions .button-dark { min-width: 105px; }
+.dialog-checklist { display: grid; gap: 11px; margin: 19px 0 21px; padding: 15px; border: 1px solid #2d3931; border-radius: 8px; color: #b0bdb3; background: #1c2620; font-size: 9px; }.dialog-checklist div { display: flex; align-items: center; gap: 8px; }.dialog-checklist span { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: #c6edac; background: #344733; }.android-preview-note { margin: -8px 0 18px !important; padding: 10px 12px; border: 1px solid #62513a; border-radius: 7px; color: #e2c89c !important; background: #2d281f; font-size: 10px !important; line-height: 1.6 !important; }.dialog-actions { display: flex; justify-content: flex-end; }.dialog-actions .button-dark { min-width: 105px; }
 .disabled-button { opacity: .55; }
 @media (max-width: 1150px) {
   .sidebar { width: 220px; flex-basis: 220px; }
