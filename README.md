@@ -12,20 +12,20 @@ Installers are published on the [GitHub Releases page](https://github.com/Analog
 
 | Platform | Installer | Required filesystem driver |
 | --- | --- | --- |
-| Windows x64 | [TerraDrive Setup (.exe)](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-Setup-0.2.0-x64.exe) | [WinFsp](https://winfsp.dev/) |
-| macOS Intel | [DMG](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.0-x64.dmg) | [macFUSE](https://macfuse.github.io/) |
-| macOS Apple silicon | [DMG](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.0-arm64.dmg) | [macFUSE](https://macfuse.github.io/) |
-| Linux x64 | [AppImage](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.0-x86_64.AppImage) · [DEB](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.0-amd64.deb) | FUSE 3 (`fuse3`) |
+| Windows x64 | [TerraDrive Setup (.exe)](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-Setup-0.2.1-x64.exe) | [WinFsp](https://winfsp.dev/) |
+| macOS Intel | [DMG](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.1-x64.dmg) | [macFUSE](https://macfuse.github.io/) |
+| macOS Apple silicon | [DMG](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.1-arm64.dmg) | [macFUSE](https://macfuse.github.io/) |
+| Linux x64 | [AppImage](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.1-x86_64.AppImage) · [DEB](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.1-amd64.deb) | FUSE 3 (`fuse3`) |
 
 Install the platform filesystem driver first and follow its OS prompts. Desktop TerraDrive attempts to mount when a session is verified; it cannot mount if the driver is absent, disabled, or blocked by system policy. These desktop builds are not code-signed or notarized, so the OS may show an unsigned-app warning.
 
 ## Android
 
-[Download the Android APK](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-Android-0.2.0.apk) for Android 7.0+ on ARM64 or x86_64 devices. This is a directly installable, debug-signed APK (sideloading may require enabling installs from your browser); it is not a Play Store release.
+[Download the Android APK](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-Android-0.2.1.apk) for Android 7.0+ on ARM64 or x86_64 devices. This is a directly installable, debug-signed APK (sideloading may require enabling installs from your browser); it is not a Play Store release.
 
 Add an account in TerraDrive with its email and the `ndus` value copied locally from that account's browser cookies. The app verifies the session and stores it encrypted using an individual Android Keystore key. Each connected account becomes its own TerraDrive location in Android's system document picker/Files provider. Supported apps can browse, open, create, rename, move, delete, and save files through Android's Storage Access Framework. This is a document-provider integration—not a mounted POSIX filesystem path—and files are fetched or uploaded through the network helper.
 
-The Android helper includes ARM64 and x86_64 builds. The APK is debug-signed and currently has no stable release signing key, so a future signed update may require uninstalling this build first. Live TeraBox sessions and physical-device file-manager operations have not yet been independently tested; service compatibility is not guaranteed.
+The Android helper includes ARM64 and x86_64 builds. APKs are CI debug-signed without a persistent signing key; installing v0.2.1 over v0.2.0 may require uninstalling first, which removes locally saved sessions. Before uninstalling, make sure you can re-enter your session locally. Live TeraBox sessions and physical-device file-manager operations have not yet been independently tested; service compatibility is not guaranteed.
 
 **A browser session is equivalent to account access.** Enter it only into the installed app. Never paste it into a chat, issue, website, or screenshot. TerraDrive has no account server; the app communicates directly with TeraBox.
 

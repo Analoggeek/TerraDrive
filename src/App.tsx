@@ -32,12 +32,12 @@ const sampleFiles: CloudFile[] = [
   { name: 'Archive 2025.zip', kind: 'archive', size: '328 MB', modified: 'Nov 21, 2026', location: 'My files' },
 ];
 
-const navItems: { id: Page; label: string; icon: typeof Home }[] = [
-  { id: 'overview', label: 'Overview', icon: LayoutGrid },
-  { id: 'files', label: 'My files', icon: FolderOpen },
-  { id: 'transfers', label: 'Transfers', icon: Activity },
-  { id: 'drives', label: 'Accounts & drives', icon: Cloud },
-  { id: 'settings', label: 'Preferences', icon: Settings2 },
+const navItems: { id: Page; label: string; mobileLabel: string; icon: typeof Home }[] = [
+  { id: 'overview', label: 'Overview', mobileLabel: 'Home', icon: LayoutGrid },
+  { id: 'files', label: 'My files', mobileLabel: 'Files', icon: FolderOpen },
+  { id: 'transfers', label: 'Transfers', mobileLabel: 'Activity', icon: Activity },
+  { id: 'drives', label: 'Accounts & drives', mobileLabel: 'Drives', icon: Cloud },
+  { id: 'settings', label: 'Preferences', mobileLabel: 'Settings', icon: Settings2 },
 ];
 
 function FileGlyph({ kind }: { kind: FileKind }) {
@@ -54,7 +54,7 @@ function App() {
   const [autoClear, setAutoClear] = useState(true);
   const [launchAtLogin, setLaunchAtLogin] = useState(false);
   const [notifications, setNotifications] = useState(true);
-  const [appInfo, setAppInfo] = useState<{ version: string; platform: string } | null>(isAndroidNative ? { version: '0.2.0', platform: 'Android · Storage Access Framework' } : isAndroidPreview ? { version: '0.2.0', platform: 'Android build' } : null);
+  const [appInfo, setAppInfo] = useState<{ version: string; platform: string } | null>(isAndroidNative ? { version: '0.2.1', platform: 'Android · Storage Access Framework' } : isAndroidPreview ? { version: '0.2.1', platform: 'Android build' } : null);
   const [accounts, setAccounts] = useState<TerraAccount[]>([]);
   const mountedDriveCount = accounts.filter((account) => account.mounted).length;
   const [accountNotice, setAccountNotice] = useState('');
@@ -141,7 +141,7 @@ function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${isAndroidNative || isAndroidPreview ? 'android-native' : ''}`}>
       <aside className="sidebar">
         <button className="brand" onClick={() => setPage('overview')} aria-label="TerraDrive home">
           <span className="brand-mark"><span /><span /><span /></span>
@@ -150,9 +150,9 @@ function App() {
 
         <div className="workspace-label">WORKSPACE</div>
         <nav className="main-nav" aria-label="Main navigation">
-          {navItems.map(({ id, label, icon: Icon }) => (
-            <button key={id} className={`nav-item ${page === id ? 'active' : ''}`} onClick={() => setPage(id)}>
-              <Icon size={18} strokeWidth={1.8} /> <span>{label}</span>
+          {navItems.map(({ id, label, mobileLabel, icon: Icon }) => (
+            <button key={id} className={`nav-item ${page === id ? 'active' : ''}`} onClick={() => setPage(id)} aria-label={label}>
+              <Icon size={18} strokeWidth={1.8} /> <span className="nav-full-label">{label}</span><span className="nav-mobile-label">{mobileLabel}</span>
               {id === 'transfers' && <span className="nav-count">0</span>}{id === 'drives' && <span className="nav-count">{accounts.length}</span>}
             </button>
           ))}
@@ -182,6 +182,7 @@ function App() {
 
       <main className="main-area">
         <header className="topbar">
+          <button className="mobile-brand" onClick={() => setPage('overview')} aria-label="TerraDrive home"><span className="brand-mark"><span /><span /><span /></span><span className="brand-name">terra<span>drive</span></span></button>
           <div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><b>{navItems.find((item) => item.id === page)?.label}</b></div>
           <div className="topbar-actions">
             <label className="search-box"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search files" aria-label="Search files" /><kbd><Command size={11} /> K</kbd></label>
@@ -197,7 +198,7 @@ function App() {
           {page === 'transfers' && <TransfersPage openConnect={() => setDialog(true)} />}
           {page === 'drives' && <AccountsPage accounts={accounts} notice={accountNotice} onAdd={() => setDialog(true)} onMountChange={changeMountState} onRemove={removeAccount} androidNative={isAndroidNative} onBrowseAndroid={openAndroidFiles} />}
           {page === 'settings' && <SettingsPage autoClear={autoClear} setAutoClear={setAutoClear} launchAtLogin={launchAtLogin} setLaunchAtLogin={setLaunchAtLogin} notifications={notifications} setNotifications={setNotifications} onSave={savePreferences} saved={saved} appInfo={appInfo} />}
-          <footer className="page-footer"><span>TerraDrive <span className="footer-dot">·</span> private by design</span><span>Version {appInfo?.version ?? '0.2.0'} <span className="footer-dot">·</span> {appInfo?.platform ?? 'web preview'}</span></footer>
+          <footer className="page-footer"><span>TerraDrive <span className="footer-dot">·</span> private by design</span><span>Version {appInfo?.version ?? '0.2.1'} <span className="footer-dot">·</span> {appInfo?.platform ?? 'web preview'}</span></footer>
         </div>
       </main>
 
@@ -210,7 +211,7 @@ function Overview({ accounts, goToFiles, goToDrives, goToSettings, openConnect, 
   const mounted = accounts.filter((account) => account.mounted).length;
   return (
     <section className="content-wrap">
-      <div className="welcome-row"><div><div className="eyebrow">TERABOX VIRTUAL DRIVE <span className="eyebrow-line" /></div><h1>{androidNative ? <>Your TeraBox files, <span>right in Android Files.</span></> : <>Your 1 TB drive, <span>right in File Manager.</span></>}</h1><p className="intro-copy">Connect your browser session, mount the cloud drive, and work with files from your computer.</p></div><button className="button-primary" onClick={openConnect}><Plus size={17} /> Add session</button></div>
+      <div className="welcome-row"><div><div className="eyebrow">TERABOX VIRTUAL DRIVE <span className="eyebrow-line" /></div><h1>{androidNative ? <>Your TeraBox files, <span>right in Android Files.</span></> : <>Your 1 TB drive, <span>right in File Manager.</span></>}</h1><p className="intro-copy">{androidNative ? 'Connect a session once, then open and save files from Android’s file picker.' : 'Connect your browser session, mount the cloud drive, and work with files from your computer.'}</p></div><button className="button-primary" onClick={openConnect}><Plus size={17} /> Add session</button></div>
 
       <div className="overview-grid">
         <div className="overview-main">
@@ -222,13 +223,13 @@ function Overview({ accounts, goToFiles, goToDrives, goToSettings, openConnect, 
           {androidNative ? <div className="section-heading"><div><h2>Cloud files</h2><p>Live files are browsed through Android Files</p></div><button className="text-action" onClick={openAndroidFiles}>Browse now <ArrowRight size={15} /></button></div> : <><div className="section-heading"><div><h2>Example files</h2><p>Illustrative rows only; use the mounted drive for real files</p></div><button className="text-action" onClick={goToFiles}>Browse all <ArrowRight size={15} /></button></div><FileTable files={sampleFiles.slice(0, 4)} /></>}
 
           <div className="feature-row">
-            <div className="feature-card"><span className="feature-icon mint"><ShieldCheck size={18} /></span><div><b>Thoughtful by default</b><p>Your settings stay on this device in preview mode.</p></div></div>
-            <div className="feature-card"><span className="feature-icon sand"><ArrowDownToLine size={18} /></span><div><b>Transfers, made clear</b><p>Keep an eye on file activity from one simple queue.</p></div></div>
+            <div className="feature-card"><span className="feature-icon mint"><ShieldCheck size={18} /></span><div><b>{androidNative ? 'Private sessions' : 'Thoughtful by default'}</b><p>{androidNative ? 'Session values stay encrypted with Android Keystore.' : 'Your settings stay on this device in preview mode.'}</p></div></div>
+            <div className="feature-card"><span className="feature-icon sand"><ArrowDownToLine size={18} /></span><div><b>{androidNative ? 'Open and save anywhere' : 'Transfers, made clear'}</b><p>{androidNative ? 'Choose TerraDrive from Android’s file picker in supported apps.' : 'Keep an eye on file activity from one simple queue.'}</p></div></div>
           </div>
         </div>
 
         <aside className="overview-side">
-          <div className="connection-panel panel"><div className="side-panel-head"><span className="side-icon">{mounted > 0 ? <HardDrive size={18} /> : <CloudOff size={18} />}</span><span className="small-status">{androidNative ? `${mounted} ACCOUNT${mounted === 1 ? '' : 'S'} IN FILES` : `${mounted} DRIVE${mounted === 1 ? '' : 'S'} MOUNTED`}</span></div><h3>{mounted > 0 ? 'Your drives are ready' : 'Mount your TeraBox drive'}</h3><p>{accounts.length > 0 ? `${accounts.length} account session${accounts.length === 1 ? '' : 's'} saved. Mounted drives appear in your computer’s file manager.` : 'Use the session from your own browser to make cloud storage appear in your computer’s file manager.'}</p><button className="button-dark" onClick={androidNative ? (accounts.length > 0 ? openAndroidFiles : openConnect) : (accounts.length > 0 ? goToDrives : openConnect)}>{androidNative ? (accounts.length > 0 ? 'Browse Android Files' : 'Add browser session') : (accounts.length > 0 ? 'Manage drives' : 'Add browser session')} <ArrowRight size={15} /></button><div className="mount-target"><HardDrive size={14} /><span><b>{androidNative ? 'Android storage location' : 'Virtual drive target'}</b><small>{androidNative ? 'Separate TerraDrive account roots in the system file picker' : 'T: on Windows · /Volumes/TeraDrive on macOS · /mnt/terradrive on Linux'}</small></span></div><div className="privacy-note"><LockKeyhole size={14} /><span>{androidNative ? 'Sessions are encrypted with Android Keystore. Never share a session cookie.' : 'A session cookie grants account access. Never share it.'}</span></div></div>
+          <div className="connection-panel panel"><div className="side-panel-head"><span className="side-icon">{mounted > 0 ? <HardDrive size={18} /> : <CloudOff size={18} />}</span><span className="small-status">{androidNative ? `${mounted} ACCOUNT${mounted === 1 ? '' : 'S'} IN FILES` : `${mounted} DRIVE${mounted === 1 ? '' : 'S'} MOUNTED`}</span></div><h3>{mounted > 0 ? 'Your drives are ready' : 'Mount your TeraBox drive'}</h3><p>{androidNative ? (accounts.length > 0 ? `${accounts.length} session${accounts.length === 1 ? '' : 's'} saved. Your accounts are available in Android Files.` : 'Add a browser session to make your TeraBox files available in Android Files.') : (accounts.length > 0 ? `${accounts.length} account session${accounts.length === 1 ? '' : 's'} saved. Mounted drives appear in your computer’s file manager.` : 'Use the session from your own browser to make cloud storage appear in your computer’s file manager.')}</p><button className="button-dark" onClick={androidNative ? (accounts.length > 0 ? openAndroidFiles : openConnect) : (accounts.length > 0 ? goToDrives : openConnect)}>{androidNative ? (accounts.length > 0 ? 'Browse Android Files' : 'Add browser session') : (accounts.length > 0 ? 'Manage drives' : 'Add browser session')} <ArrowRight size={15} /></button><div className="mount-target"><HardDrive size={14} /><span><b>{androidNative ? 'Android storage location' : 'Virtual drive target'}</b><small>{androidNative ? 'Separate TerraDrive account roots in the system file picker' : 'T: on Windows · /Volumes/TeraDrive on macOS · /mnt/terradrive on Linux'}</small></span></div><div className="privacy-note"><LockKeyhole size={14} /><span>{androidNative ? 'Sessions are encrypted with Android Keystore. Never share a session cookie.' : 'A session cookie grants account access. Never share it.'}</span></div></div>
             <div className="activity-panel panel"><div className="side-heading"><h3>Recent activity</h3><button className="more-button" aria-label="More activity"><MoreHorizontal size={18} /></button></div><div className="activity-empty"><span className="activity-empty-icon"><Activity size={18} /></span><b>Nothing moving yet</b><p>Your recent cloud activity will show up here after connection.</p></div></div>
             <div className="tip-panel"><span className="tip-spark"><Sparkles size={16} /></span><div><b>A little tip</b><p>Choose what happens to local cache in Preferences.</p><button onClick={goToSettings}>Explore preferences <ArrowRight size={13} /></button></div></div>
         </aside>
@@ -271,7 +272,7 @@ function SettingsPage({ autoClear, setAutoClear, launchAtLogin, setLaunchAtLogin
       <div className="settings-card panel"><div className="settings-card-heading"><span className="settings-icon"><HardDrive size={17} /></span><div><h2>Storage & cache</h2><p>Choose how temporary files are handled.</p></div></div><div className="settings-option"><div><b>Clear cache after uploads</b><p>Remove temporary upload data when a transfer completes.</p></div><Toggle checked={autoClear} onChange={setAutoClear} /></div><div className="cache-location"><div className="cache-location-icon"><Folder size={16} /></div><div><small>CACHE LOCATION</small><b>Default application folder</b></div><button disabled title="Available when desktop storage is connected">Change</button></div><div className="cache-meter"><div><span>Current cache in preview</span><b>32 GB <em>sample</em></b></div><div className="cache-track"><span /></div></div></div>
       <div className="settings-card panel"><div className="settings-card-heading"><span className="settings-icon blue"><Bell size={17} /></span><div><h2>Desktop behavior</h2><p>Decide how TerraDrive fits into your day.</p></div></div><div className="settings-option"><div><b>Launch when I sign in</b><p>Open TerraDrive automatically when your computer starts.</p></div><Toggle checked={launchAtLogin} onChange={setLaunchAtLogin} /></div><div className="settings-option no-border"><div><b>Transfer notifications</b><p>Get a desktop notice when file activity completes.</p></div><Toggle checked={notifications} onChange={setNotifications} /></div></div>
       <div className="settings-save-row"><span>{saved ? <><Check size={14} /> Preferences saved on this device</> : 'Changes are kept on this device.'}</span><button className="button-primary" onClick={onSave}>{saved ? 'Saved' : 'Save preferences'}</button></div>
-    </div><aside className="settings-aside"><div className="about-card panel"><div className="about-mark"><span className="brand-mark"><span /><span /><span /></span></div><h3>TerraDrive</h3><p>A considered way to work with your cloud files.</p><div className="about-meta"><span>Version</span><b>{appInfo?.version ?? '0.2.0'}</b></div><div className="about-meta"><span>Environment</span><b>{appInfo?.platform ?? 'Web preview'}</b></div><div className="about-preview"><span className="status-dot" /> Preview build</div></div><div className="privacy-card"><LockKeyhole size={16} /><div><b>Privacy first</b><p>{isAndroidNative ? 'Sessions are encrypted with per-account Android Keystore keys; requests go directly from the bundled helper to TeraBox.' : window.terraDesktop ? 'Session values stay encrypted on this device; requests go directly from the native helper to TeraBox.' : 'This browser preview sends no account data. Preferences are stored locally in this browser.'}</p></div></div></aside></div>
+    </div><aside className="settings-aside"><div className="about-card panel"><div className="about-mark"><span className="brand-mark"><span /><span /><span /></span></div><h3>TerraDrive</h3><p>A considered way to work with your cloud files.</p><div className="about-meta"><span>Version</span><b>{appInfo?.version ?? '0.2.1'}</b></div><div className="about-meta"><span>Environment</span><b>{appInfo?.platform ?? 'Web preview'}</b></div><div className="about-preview"><span className="status-dot" /> Preview build</div></div><div className="privacy-card"><LockKeyhole size={16} /><div><b>Privacy first</b><p>{isAndroidNative ? 'Sessions are encrypted with per-account Android Keystore keys; requests go directly from the bundled helper to TeraBox.' : window.terraDesktop ? 'Session values stay encrypted on this device; requests go directly from the native helper to TeraBox.' : 'This browser preview sends no account data. Preferences are stored locally in this browser.'}</p></div></div></aside></div>
   </section>;
 }
 

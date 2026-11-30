@@ -1,6 +1,6 @@
 {
   "name": "terradrive-desktop",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "Unofficial desktop client for separate TeraBox sessions and virtual drives.",
@@ -9,7 +9,7 @@
   "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && node scripts/verify-desktop-bundle.mjs",
     "build:android": "cross-env VITE_ANDROID_PREVIEW=true npm run build && npx cap sync android",
     "build:native:android": "node scripts/build-rclone.mjs --android",
     "test": "node --test",

@@ -1,3 +1,11 @@
+## TerraDrive 0.2.1 — desktop startup fix and Android mobile UI
+
+- Fixed the blank desktop window on Windows, macOS, and Linux. Vite now emits relative production asset URLs so Electron can load the app bundle from its packaged `file://` entry point.
+- Refined Android layout for narrow screens, with compact navigation and clearer account/file actions. The Android status bar remains visible and content starts below it.
+- Rebuilt all platform installers and the Android APK from this version. Live TeraBox account/device operations have not been independently verified.
+- Windows x64: `TerraDrive-Setup-0.2.1-x64.exe`; macOS: `TerraDrive-0.2.1-x64.dmg` and `TerraDrive-0.2.1-arm64.dmg`; Linux: `TerraDrive-0.2.1-amd64.deb` and `TerraDrive-0.2.1-x86_64.AppImage`; Android: `TerraDrive-Android-0.2.1.apk`.
+- Android APKs are CI debug-signed without a persistent signing key. Installing over v0.2.0 may require uninstalling first, which deletes locally saved sessions; confirm you can re-enter your session locally before uninstalling.
+
 ## TerraDrive 0.2.0 — Android Files integration preview
 
 TerraDrive 0.2.0 adds an Android Storage Access Framework provider alongside the Windows, macOS, and Linux desktop installers. On Android, each verified TeraBox account appears as an independent storage location in the system document picker and apps that support Android Open/Save dialogs.
