@@ -1,10 +1,10 @@
 # TerraDrive
 
-**Your TeraBox, in your desktop file manager.** TerraDrive is an unofficial, multi-account desktop client built around a local browser session and a separate virtual drive for each account.
+**Your TeraBox, in your desktop file manager—and Android Files.** TerraDrive is an unofficial client for separate TeraBox accounts, using a browser session you supply locally. Desktop accounts use virtual drive mounts; Android accounts appear as individual Storage Access Framework locations in the system file picker.
 
-[Website](https://analoggeek.github.io/TerraDrive/) · [Download latest desktop release](https://github.com/Analoggeek/TerraDrive/releases/latest) · [Star on GitHub](https://github.com/Analoggeek/TerraDrive/stargazers)
+[Website](https://analoggeek.github.io/TerraDrive/) · [Download latest release](https://github.com/Analoggeek/TerraDrive/releases/latest) · [Star on GitHub](https://github.com/Analoggeek/TerraDrive/stargazers)
 
-> **Preview release:** TeraBox uses undocumented web endpoints and can change them at any time. The desktop integration has not yet been independently verified with a live authorized TeraBox account on every supported OS. Android is currently a UI preview only; it does not connect to TeraBox or mount files.
+> **Unofficial preview release:** The TeraBox backend relies on undocumented web endpoints that may change. CI confirms the packages build, but live account and device testing is still needed. Only connect accounts you own or are authorized to access.
 
 ## Desktop downloads
 
@@ -12,50 +12,48 @@ Installers are published on the [GitHub Releases page](https://github.com/Analog
 
 | Platform | Installer | Required filesystem driver |
 | --- | --- | --- |
-| Windows x64 | [TerraDrive Setup (.exe)](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-Setup-0.1.0-x64.exe) | [WinFsp](https://winfsp.dev/) |
-| macOS Intel | [DMG](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.1.0-x64.dmg) | [macFUSE](https://macfuse.github.io/) |
-| macOS Apple silicon | [DMG](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.1.0-arm64.dmg) | [macFUSE](https://macfuse.github.io/) |
-| Linux x64 | [AppImage](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.1.0-x86_64.AppImage) · [DEB](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.1.0-amd64.deb) | FUSE 3 (`fuse3`) |
+| Windows x64 | [TerraDrive Setup (.exe)](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-Setup-0.2.0-x64.exe) | [WinFsp](https://winfsp.dev/) |
+| macOS Intel | [DMG](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.0-x64.dmg) | [macFUSE](https://macfuse.github.io/) |
+| macOS Apple silicon | [DMG](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.0-arm64.dmg) | [macFUSE](https://macfuse.github.io/) |
+| Linux x64 | [AppImage](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.0-x86_64.AppImage) · [DEB](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.0-amd64.deb) | FUSE 3 (`fuse3`) |
 
-The OS filesystem driver is not bundled. Install it first and follow its OS prompts. TerraDrive attempts to mount as soon as the local session is verified; it cannot mount if the driver is absent, disabled, or blocked by system policy. These builds are not code-signed or notarized, so the OS may show an unsigned-app warning.
+Install the platform filesystem driver first and follow its OS prompts. Desktop TerraDrive attempts to mount when a session is verified; it cannot mount if the driver is absent, disabled, or blocked by system policy. These desktop builds are not code-signed or notarized, so the OS may show an unsigned-app warning.
 
-## What it does
+## Android
 
-- Keeps multiple TeraBox accounts separate, with one mount point per account.
-- Accepts the `ndus` session value from the user's own browser; there is no password collection or remote credential service.
-- Verifies the session through the native helper before saving it.
-- Encrypts saved sessions using Electron `safeStorage` backed by the operating-system credential store. The app refuses insecure basic-text storage.
-- Gives rclone a short-lived, owner-only configuration file, then removes it after the helper loads the session.
-- Attempts to mount the drive immediately after account verification. Windows uses a free drive letter from T:–Z:; macOS and Linux use per-account folders under `~/TerraDrive/`.
+[Download the Android APK](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-Android-0.2.0.apk) for Android 7.0+ on ARM64 or x86_64 devices. This is a directly installable, debug-signed APK (sideloading may require enabling installs from your browser); it is not a Play Store release.
 
-**A browser session is equivalent to account access.** Enter it only into the locally installed desktop app. Never paste it into a chat, issue, website, or screenshot. Only use sessions for accounts you own or are authorized to access, and check TeraBox's terms before use.
+Add an account in TerraDrive with its email and the `ndus` value copied locally from that account's browser cookies. The app verifies the session and stores it encrypted using an individual Android Keystore key. Each connected account becomes its own TerraDrive location in Android's system document picker/Files provider. Supported apps can browse, open, create, rename, move, delete, and save files through Android's Storage Access Framework. This is a document-provider integration—not a mounted POSIX filesystem path—and files are fetched or uploaded through the network helper.
 
-## Android status
+The Android helper includes ARM64 and x86_64 builds. The APK is debug-signed and currently has no stable release signing key, so a future signed update may require uninstalling this build first. Live TeraBox sessions and physical-device file-manager operations have not yet been independently tested; service compatibility is not guaranteed.
 
-The [Android APK artifact](https://github.com/Analoggeek/TerraDrive/actions) currently wraps the responsive UI as a clearly marked preview. It does **not** support TeraBox sign-in, live cloud files, Android's Storage Access Framework, or system-wide drive mounting. Do not enter a session cookie into it. A functional Android client needs a separate secure session and document-provider implementation; it is not part of this desktop release.
+**A browser session is equivalent to account access.** Enter it only into the installed app. Never paste it into a chat, issue, website, or screenshot. TerraDrive has no account server; the app communicates directly with TeraBox.
 
-## How the connection is intended to work
+## Desktop connection overview
 
 1. Install the platform filesystem driver and open TerraDrive.
 2. Add an account with its email and the `ndus` value copied locally from that account's browser cookies.
-3. TerraDrive verifies the session and stores it in the OS credential store.
+3. TerraDrive verifies the session and stores it encrypted using the operating system's credential store.
 4. The native rclone helper loads a temporary config and attempts to mount the account. On success, the drive appears in the OS file manager.
 5. Repeat for each account; each gets a separate mount point.
 
-A mount warning usually means the OS driver is missing/not approved, the mount point is unavailable, or the session expired. A successful CI package build does not prove that a live account can connect. That end-to-end check remains outstanding.
+A desktop mount warning usually means the OS driver is missing/not approved, the mount point is unavailable, or the session expired. A successful CI package build does not prove that a live account can connect; that end-to-end check remains outstanding.
 
 ## Build from source
 
-Requirements: Node.js 22+, Go 1.25+, Git, and the platform's native filesystem prerequisites.
+Requirements: Node.js 22+, Go 1.25+, Git, Java 21, Android SDK platform/build-tools 36, and Android NDK 27.2.12479018 for Android builds. Desktop builds also need the platform's filesystem prerequisites.
 
 ```sh
 npm ci
 npm test
 npm run build
 npm run build:native
+npm run build:native:android  # Android ARM64 and x86_64 helper binaries; needs Android NDK
+npm run build:android         # Capacitor web assets and Android project sync
+cd android && ./gradlew assembleDebug
 ```
 
-Platform installers are built on their target OS:
+Desktop installers are built on their target OS:
 
 ```sh
 npm run dist:win    # Windows x64 NSIS installer
@@ -63,11 +61,11 @@ npm run dist:mac    # separate macOS x64 and arm64 DMGs
 npm run dist:linux  # Linux x64 AppImage and DEB
 ```
 
-GitHub Actions builds the desktop installers and a separate Android preview APK. To publish a desktop release, run the **Build TerraDrive installers** workflow from `main` with `publish_release` enabled and a semantic release tag. It packages all three desktop OS targets, then attaches the installers to a GitHub Release. The Android preview is not included in that release.
+GitHub Actions builds all desktop installers and the Android APK. To publish a release, run the **Build TerraDrive installers** workflow from `main` with `publish_release` enabled and a semantic release tag. The release job waits for both desktop packages and Android, then publishes only installable packages.
 
 ## Architecture and provenance
 
-The desktop app is Electron + React/Vite. A constrained preload bridge exposes account operations to the UI; the main process stores encrypted account records and manages rclone helper processes. The helper is built from upstream rclone v1.75.0 with the MIT-licensed TeraBox backend overlay in `native/rclone/overlay/`.
+The desktop app is Electron + React/Vite. Android uses Capacitor, a native Capacitor bridge, a `DocumentsProvider`, Android Keystore-backed per-account secrets, and an Android rclone helper. The helper is built from upstream rclone v1.75.0 with the MIT-licensed TeraBox backend overlay in `native/rclone/overlay/`.
 
 The original installer used for investigation did not include its application source. TerraDrive is a clean-room implementation; it does not include or repackage the binaries from that installer. Its exact internal behavior could not be established from the packaged executable alone.
 

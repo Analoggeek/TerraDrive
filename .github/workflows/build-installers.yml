@@ -118,24 +118,64 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.25.x'
+          cache: false
       - uses: android-actions/setup-android@v4
       - name: Install Android SDK platform
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
       - run: npm ci
+      - name: Build Android TeraBox helper
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run build:native:android 2>&1 | tee android-native-build.log
+      - name: Surface Android helper build logs on failure
+        if: failure()
+        shell: bash
+        run: |
+          if [ -f android-native-build.log ]; then
+            excerpt=$(tail -n 30 android-native-build.log | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{ printf "%s%%0A", $0 }')
+            echo "::error title=Android helper build output::${excerpt}"
+            echo "### Android helper build output (last 160 lines)" >> "$GITHUB_STEP_SUMMARY"
+            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 160 android-native-build.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
       - run: npm run build:android
-      - name: Assemble installable debug APK
-        run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+      - name: Assemble installable Android APK
+        shell: bash
+        run: |
+          set -o pipefail
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug 2>&1 | tee ../android-gradle-build.log
+          mkdir -p ../release
+          cp app/build/outputs/apk/debug/app-debug.apk ../release/TerraDrive-Android-0.2.0.apk
+      - name: Surface Android package logs on failure
+        if: failure()
+        shell: bash
+        run: |
+          if [ -f android-gradle-build.log ]; then
+            excerpt=$(tail -n 30 android-gradle-build.log | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{ printf "%s%%0A", $0 }')
+            echo "::error title=Android package build output::${excerpt}"
+            echo "### Android package build output (last 160 lines)" >> "$GITHUB_STEP_SUMMARY"
+            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 160 android-gradle-build.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@v7
         with:
           name: terradrive-Android-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: release/TerraDrive-Android-0.2.0.apk
           if-no-files-found: error
           retention-days: 30
 
   release:
     name: Publish desktop release
     if: github.event_name == 'workflow_dispatch' && inputs.publish_release
-    needs: package
+    needs: [package, android]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -153,6 +193,10 @@ jobs:
         with:
           name: terradrive-Linux
           path: release-assets
+      - uses: actions/download-artifact@v8
+        with:
+          name: terradrive-Android-APK
+          path: release-assets
       - name: Publish installers to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
@@ -167,7 +211,7 @@ jobs:
               exit 1
             fi
             assets=()
-            for asset in release-assets/*.exe release-assets/*.dmg release-assets/*.AppImage release-assets/*.deb; do
+            for asset in release-assets/*.exe release-assets/*.dmg release-assets/*.AppImage release-assets/*.deb release-assets/*.apk; do
               [[ -f "$asset" ]] && assets+=("$asset")
             done
             if (( ${#assets[@]} == 0 )); then
