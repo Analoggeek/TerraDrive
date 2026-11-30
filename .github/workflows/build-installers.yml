@@ -168,11 +168,12 @@ jobs:
       - name: Smoke-test Android helper in an emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: 30
           target: google_apis
           arch: x86_64
-          profile: pixel_6
-          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back none
+          profile: pixel_2
+          emulator-boot-timeout: 1200
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none
           script: |
             cd android
             ./gradlew connectedDebugAndroidTest --stacktrace 2>&1 | tee ../android-emulator-test.log
