@@ -10,13 +10,15 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc -b && vite build",
+    "test": "node --test",
     "preview": "vite preview --host 0.0.0.0",
     "desktop": "electron .",
     "desktop:dev": "concurrently -k \"npm:dev\" \"wait-on http://127.0.0.1:5173 && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 electron .\"",
-    "dist:win": "npm run build && electron-builder --win nsis --x64",
-    "dist:mac": "npm run build && electron-builder --mac dmg --universal",
-    "dist:linux": "npm run build && electron-builder --linux AppImage deb",
-    "dist": "npm run build && electron-builder --win nsis --mac dmg --linux AppImage deb"
+    "build:native": "node scripts/build-rclone.mjs",
+    "dist:win": "npm run build:native && npm run build && electron-builder --win nsis --x64",
+    "dist:mac": "npm run build:native && npm run build && electron-builder --mac dmg --universal",
+    "dist:linux": "npm run build:native && npm run build && electron-builder --linux AppImage deb",
+    "dist": "npm run build:native && npm run build && electron-builder --win nsis --mac dmg --linux AppImage deb"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",
@@ -48,6 +50,10 @@
     ],
     "asar": true,
     "npmRebuild": false,
+    "extraResources": [
+      { "from": "native/bin", "to": "rclone", "filter": ["**/*"] },
+      { "from": "native/rclone/TERABOX-BACKEND-LICENSE.txt", "to": "licenses/TERABOX-BACKEND-LICENSE.txt" }
+    ],
     "win": {
       "target": [
         "nsis"

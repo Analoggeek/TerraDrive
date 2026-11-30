@@ -3,6 +3,9 @@ name: Build desktop installers
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
+      - 'arena/**'
     tags:
       - 'v*'
 
@@ -23,6 +26,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
       - name: Install Linux packaging prerequisites
         if: runner.os == 'Linux'
         run: |

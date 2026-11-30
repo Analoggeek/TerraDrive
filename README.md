@@ -1,59 +1,67 @@
 # TerraDrive
 
-A clean-room, cross-platform desktop starter for a session-backed TeraBox virtual drive. The intended product flow is: authenticate with the user's own browser session, then mount the user's cloud storage as a filesystem drive so file-manager operations reach the cloud. This repository did not contain the original application's source; this implementation is new code based on the user's described workflow, public v0.3.1 release notes, and read-only inspection of the Windows installer.
+A cross-platform desktop client for mounting separate TeraBox accounts as virtual drives. Each account uses the user's own browser `ndus` session; the drive is backed by rclone's TeraBox backend and is intended to appear in the operating system's file manager.
 
-## Current status
+This is an **unofficial, clean-room application**, not an official TeraBox product. The backend uses undocumented web endpoints; they can change or stop working without notice. Use only sessions and accounts you own or are authorized to access, and review the service's terms before use.
 
-This is an **early UI and packaging foundation**, not a working TeraBox client yet. The installer inspection showed a Tauri-based Windows package bundling `rclone.exe`, `tbx-core.exe`, and WinFsp. Those compiled components do not provide the original source, and this project does not copy or redistribute them.
+## What the source implements
 
-The desktop UI currently provides:
+- Add multiple TeraBox accounts using the email and the `ndus` session value copied from that account's browser cookies.
+- Validate a session with `rclone about` before saving it.
+- Keep each account in a separate profile and assign it a distinct mount point (Windows drive letters T:–Z:, or per-account folders under `~/TerraDrive` on macOS/Linux).
+- Encrypt saved session values with Electron `safeStorage` (Windows DPAPI, macOS Keychain, or a Linux desktop keyring). The app fails closed if encryption is unavailable or Linux reports the insecure `basic_text` backend.
+- Write a short-lived, owner-only rclone config for each operation, then remove it after rclone has loaded it. The secret is never returned to the renderer, placed in localStorage, or added to process arguments.
+- Mount/unmount each account independently and restore saved mounts when the app starts.
+- Use rclone VFS write caching for file-manager writes; temporary cache is kept under the app's user-data directory and capped per account.
 
-- Overview, sample file browser, transfer queue, and preferences screens.
-- Search, navigation, modal/help states, and locally persisted preview preferences.
-- A clearly marked sample workspace; it makes no cloud requests and does not ask for account credentials.
-- A secure Electron shell with context isolation, sandboxing, and no renderer Node access.
+The web preview does not have the Electron main process or native rclone helper, so its files and quota remain illustrative sample data. Actual cloud file access is through the mounted drive in Finder/File Explorer/your Linux file manager.
 
-**Not implemented yet:** validating/storing the browser session, live listing/upload/download/delete/move/copy, cache management, crash recovery, or virtual-drive mounting. Do not enter account credentials into this preview. `src/services/drive-contract.ts` defines the intended multi-account session-vault, cloud-provider, and mount boundaries. Each account is keyed independently and receives its own mount path; these are contracts only, not a working connector. A verified provider integration is needed before enabling operations. Windows, macOS, and Linux also require separate native filesystem/mount implementations and the appropriate platform drivers/permissions (for example, WinFsp on Windows and FUSE-compatible drivers on macOS/Linux).
+## Native filesystem prerequisites
+
+Install the matching system driver before mounting:
+
+- **Windows:** WinFsp. TeraDrive assigns each account a free drive letter from T: through Z:.
+- **macOS:** macFUSE, including its system-extension approval if requested. Mounts live in `~/TerraDrive/`.
+- **Linux:** FUSE 3 (`fuse3`) and permission for the current user to mount. Mounts live in `~/TerraDrive/`.
+
+TeraBox can invalidate sessions or require renewed verification. If a mount fails, reconnect that account with a fresh session. A browser session is password-equivalent: never share it, put it in screenshots, or paste it into chat/issues.
 
 ## Development
 
-Requires Node.js 22 or newer.
+Requires Node.js 22+, Go 1.25+, and Git.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-For the desktop shell during development:
+Run the desktop shell (after the Electron runtime has downloaded):
 
 ```sh
 npm run desktop:dev
 ```
 
-Build the web UI:
+Build the TeraBox-enabled rclone helper for the current host, then build the UI:
 
 ```sh
+npm run build:native
 npm run build
 ```
 
+The web preview can be used without Go. Native mounts and installers require `build:native` and the platform prerequisites above.
+
 ## Installers
 
-Electron Builder configuration is in `package.json`:
-
-- Windows: NSIS setup `.exe`
-- macOS: universal `.dmg`
-- Linux: `.AppImage` and `.deb`
-
-Build each target on its native OS:
+Build on the target OS:
 
 ```sh
-npm run dist:win
-npm run dist:mac
-npm run dist:linux
+npm run dist:win    # NSIS .exe, x64
+npm run dist:mac    # universal .dmg (arm64 + x64 helper)
+npm run dist:linux  # .AppImage and .deb, x64
 ```
 
-The GitHub Actions workflow at `.github/workflows/build-installers.yml` produces OS-specific artifacts when a `v*` tag is pushed or the workflow is manually run. These packages are unsigned; release signing/notarization credentials must be configured securely in CI before publishing production installers.
+`.github/workflows/build-installers.yml` installs Node and Go, builds the open-source helper from pinned source, and uploads per-OS artifacts. No generated binaries are checked into Git. Production releases still need Windows code signing and Apple signing/notarization configured through CI secrets.
 
-## Clean source policy
+## TeraBox backend and notices
 
-The UI and bundled application code intentionally contain no social-media links or promotional embeds. Dependency notices and required third-party license texts should not be removed from production packages. No proprietary executable from the inspected installer is included in this repository.
+The rclone TeraBox backend source is based on the MIT-licensed `mill-master/rclone-terabox` overlay and is pinned to rclone v1.75.0. Its source and license are retained under `native/rclone/`; the build script fetches the pinned rclone source, applies the overlay, and builds a platform-specific helper. Required attribution is included in the installer resources.

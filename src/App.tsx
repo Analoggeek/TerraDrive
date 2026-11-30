@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   Activity, ArrowDownToLine, ArrowRight, ArrowUpFromLine, Bell, Check,
   ChevronDown, ChevronRight, CircleHelp, Cloud, CloudOff,
@@ -11,6 +11,13 @@ import {
 type Page = 'overview' | 'files' | 'transfers' | 'drives' | 'settings';
 type FileKind = 'folder' | 'image' | 'document' | 'sheet' | 'audio' | 'archive';
 type CloudFile = { name: string; kind: FileKind; size: string; modified: string; location: string };
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const exponent = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  return `${(bytes / 1024 ** exponent).toFixed(exponent === 0 ? 0 : 1)} ${units[exponent]}`;
+}
 
 const sampleFiles: CloudFile[] = [
   { name: 'Design resources', kind: 'folder', size: '—', modified: 'Today, 10:24 AM', location: 'My files' },
@@ -45,7 +52,9 @@ function App() {
   const [launchAtLogin, setLaunchAtLogin] = useState(false);
   const [notifications, setNotifications] = useState(true);
   const [appInfo, setAppInfo] = useState<{ version: string; platform: string } | null>(null);
-  const accounts: Array<{ id: string; email: string; mountPath: string }> = [];
+  const [accounts, setAccounts] = useState<TerraAccount[]>([]);
+  const mountedDriveCount = accounts.filter((account) => account.mounted).length;
+  const [accountNotice, setAccountNotice] = useState('');
   const [folder, setFolder] = useState('My files');
 
   useEffect(() => {
@@ -59,6 +68,11 @@ function App() {
       }
     } catch { /* Ignore stale local preferences. */ }
     window.terraDesktop?.getAppInfo().then(setAppInfo).catch(() => undefined);
+    let active = true;
+    const refreshAccounts = () => window.terraDesktop?.accounts.list().then((items) => { if (active) setAccounts(items); }).catch(() => undefined);
+    refreshAccounts();
+    const refreshTimer = window.setInterval(refreshAccounts, 3000);
+    return () => { active = false; window.clearInterval(refreshTimer); };
   }, []);
 
   const filteredFiles = useMemo(() => sampleFiles.filter((file) => {
@@ -74,6 +88,41 @@ function App() {
   }
 
   function goToFiles() { setFolder('My files'); setPage('files'); }
+
+  async function refreshAccountsNow() {
+    if (!window.terraDesktop) return;
+    setAccounts(await window.terraDesktop.accounts.list());
+  }
+
+  function handleAccountAdded(account: TerraAccount, warning: string | null) {
+    setAccounts((current) => [...current.filter((item) => item.id !== account.id), account]);
+    setDialog(false);
+    setAccountNotice(warning || `${account.email} connected and mounted at ${account.mountPath}.`);
+  }
+
+  async function changeMountState(accountId: string, mounted: boolean) {
+    if (!window.terraDesktop) return setAccountNotice('Mounting is available in the installed desktop app.');
+    try {
+      if (mounted) await window.terraDesktop.accounts.unmount(accountId);
+      else await window.terraDesktop.accounts.mount(accountId);
+      await refreshAccountsNow();
+      setAccountNotice(mounted ? 'Drive safely unmounted.' : 'Drive mounted and ready in File Manager.');
+    } catch (error) {
+      setAccountNotice(error instanceof Error ? error.message : 'Could not change the drive state.');
+    }
+  }
+
+  async function removeAccount(account: TerraAccount) {
+    if (!window.terraDesktop) return;
+    if (!window.confirm(`Remove ${account.email} and its saved session?`)) return;
+    try {
+      await window.terraDesktop.accounts.remove(account.id);
+      await refreshAccountsNow();
+      setAccountNotice(`${account.email} removed.`);
+    } catch (error) {
+      setAccountNotice(error instanceof Error ? error.message : 'Could not remove this account.');
+    }
+  }
 
   return (
     <div className="app-shell">
@@ -103,13 +152,13 @@ function App() {
         <div className="sidebar-bottom">
           <div className="connection-card">
             <span className="connection-icon"><CloudOff size={16} /></span>
-            <div><b>{accounts.length} drives mounted</b><small>Connect a session per account</small></div>
-            <span className="status-dot" />
+            <div><b>{mountedDriveCount} drives mounted</b><small>{accounts.length} account sessions</small></div>
+            <span className={`status-dot ${mountedDriveCount > 0 ? 'connected' : ''}`} />
           </div>
           <button className="help-link" onClick={() => setDialog(true)}><CircleHelp size={16} /> Help & connection info</button>
           <div className="profile-row">
             <span className="profile-avatar">TD</span>
-            <span className="profile-copy"><b>Local preview</b><small>On this device</small></span>
+            <span className="profile-copy"><b>{accounts.length ? `${accounts.length} TeraBox account${accounts.length === 1 ? '' : 's'}` : 'No account connected'}</b><small>Sessions stored securely</small></span>
             <MoreHorizontal size={18} className="muted-icon" />
           </div>
         </div>
@@ -121,30 +170,31 @@ function App() {
           <div className="topbar-actions">
             <label className="search-box"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search files" aria-label="Search files" /><kbd><Command size={11} /> K</kbd></label>
             <button className="icon-button notification-button" aria-label="Notifications"><Bell size={17} /><i /></button>
-            <button className="top-connect" onClick={() => setDialog(true)}><Cloud size={16} /> Connect account</button>
+            <button className="top-connect" onClick={() => setDialog(true)}><Plus size={16} /> Add session</button>
           </div>
         </header>
 
         <div className="page-scroll">
-          <div className="preview-banner"><span className="banner-icon"><Sparkles size={16} /></span><span><b>Preview workspace</b> — sample data only. Session sign-in and file-manager mounting are not enabled yet.</span><button onClick={() => setDialog(true)}>How it works <ArrowRight size={14} /></button></div>
-          {page === 'overview' && <Overview goToFiles={goToFiles} goToSettings={() => setPage('settings')} openConnect={() => setDialog(true)} />}
+          <div className="preview-banner"><span className="banner-icon"><Sparkles size={16} /></span><span><b>{window.terraDesktop ? 'Private multi-account drives' : 'Preview workspace'}</b> — {window.terraDesktop ? 'session-based mounts are managed here; sample rows below are not live files.' : 'sample data only; use the desktop app to connect sessions and mount drives.'}</span><button onClick={() => setDialog(true)}>{window.terraDesktop ? 'Add session' : 'How it works'} <ArrowRight size={14} /></button></div>
+          {page === 'overview' && <Overview accounts={accounts} goToFiles={goToFiles} goToDrives={() => setPage('drives')} goToSettings={() => setPage('settings')} openConnect={() => setDialog(true)} />}
           {page === 'files' && <FilesPage files={filteredFiles} query={query} folder={folder} setFolder={setFolder} />}
           {page === 'transfers' && <TransfersPage openConnect={() => setDialog(true)} />}
-          {page === 'drives' && <AccountsPage accounts={accounts} onAdd={() => setDialog(true)} />}
+          {page === 'drives' && <AccountsPage accounts={accounts} notice={accountNotice} onAdd={() => setDialog(true)} onMountChange={changeMountState} onRemove={removeAccount} />}
           {page === 'settings' && <SettingsPage autoClear={autoClear} setAutoClear={setAutoClear} launchAtLogin={launchAtLogin} setLaunchAtLogin={setLaunchAtLogin} notifications={notifications} setNotifications={setNotifications} onSave={savePreferences} saved={saved} appInfo={appInfo} />}
           <footer className="page-footer"><span>TerraDrive <span className="footer-dot">·</span> private by design</span><span>Version {appInfo?.version ?? '0.1.0'} <span className="footer-dot">·</span> {appInfo?.platform ?? 'web preview'}</span></footer>
         </div>
       </main>
 
-      {dialog && <ConnectDialog onClose={() => setDialog(false)} />}
+      {dialog && <ConnectDialog onClose={() => setDialog(false)} onAdded={handleAccountAdded} />}
     </div>
   );
 }
 
-function Overview({ goToFiles, goToSettings, openConnect }: { goToFiles: () => void; goToSettings: () => void; openConnect: () => void }) {
+function Overview({ accounts, goToFiles, goToDrives, goToSettings, openConnect }: { accounts: TerraAccount[]; goToFiles: () => void; goToDrives: () => void; goToSettings: () => void; openConnect: () => void }) {
+  const mounted = accounts.filter((account) => account.mounted).length;
   return (
     <section className="content-wrap">
-      <div className="welcome-row"><div><div className="eyebrow">TERABOX VIRTUAL DRIVE <span className="eyebrow-line" /></div><h1>Your 1 TB drive, <span>right in File Manager.</span></h1><p className="intro-copy">Connect your browser session, mount the cloud drive, and work with files from your computer.</p></div><button className="button-primary" onClick={openConnect}><Cloud size={17} /> Connect cloud</button></div>
+      <div className="welcome-row"><div><div className="eyebrow">TERABOX VIRTUAL DRIVE <span className="eyebrow-line" /></div><h1>Your 1 TB drive, <span>right in File Manager.</span></h1><p className="intro-copy">Connect your browser session, mount the cloud drive, and work with files from your computer.</p></div><button className="button-primary" onClick={openConnect}><Plus size={17} /> Add session</button></div>
 
       <div className="overview-grid">
         <div className="overview-main">
@@ -153,7 +203,7 @@ function Overview({ goToFiles, goToSettings, openConnect }: { goToFiles: () => v
             <div className="ring-wrap"><div className="storage-ring"><div><strong>13%</strong><span>used</span></div></div><div className="ring-caption"><span className="ring-check"><Check size={12} /></span>Storage looks good</div></div>
           </div>
 
-          <div className="section-heading"><div><h2>Recent files</h2><p>Your latest files and folders</p></div><button className="text-action" onClick={goToFiles}>Browse all <ArrowRight size={15} /></button></div>
+          <div className="section-heading"><div><h2>Example files</h2><p>Illustrative rows only; use the mounted drive for real files</p></div><button className="text-action" onClick={goToFiles}>Browse all <ArrowRight size={15} /></button></div>
           <FileTable files={sampleFiles.slice(0, 4)} />
 
           <div className="feature-row">
@@ -163,7 +213,7 @@ function Overview({ goToFiles, goToSettings, openConnect }: { goToFiles: () => v
         </div>
 
         <aside className="overview-side">
-          <div className="connection-panel panel"><div className="side-panel-head"><span className="side-icon"><CloudOff size={18} /></span><span className="small-status">DRIVE NOT MOUNTED</span></div><h3>Mount your TeraBox drive</h3><p>Use the session from your own browser to make cloud storage appear in your computer’s file manager.</p><button className="button-dark" onClick={openConnect}>Browser session setup <ArrowRight size={15} /></button><div className="mount-target"><HardDrive size={14} /><span><b>Virtual drive target</b><small>T: on Windows · /Volumes/TeraDrive on macOS · /mnt/terradrive on Linux</small></span></div><div className="privacy-note"><LockKeyhole size={14} /><span>A session cookie grants account access. Never share it.</span></div></div>
+          <div className="connection-panel panel"><div className="side-panel-head"><span className="side-icon">{mounted > 0 ? <HardDrive size={18} /> : <CloudOff size={18} />}</span><span className="small-status">{mounted} DRIVE{mounted === 1 ? '' : 'S'} MOUNTED</span></div><h3>{mounted > 0 ? 'Your drives are ready' : 'Mount your TeraBox drive'}</h3><p>{accounts.length > 0 ? `${accounts.length} account session${accounts.length === 1 ? '' : 's'} saved. Mounted drives appear in your computer’s file manager.` : 'Use the session from your own browser to make cloud storage appear in your computer’s file manager.'}</p><button className="button-dark" onClick={accounts.length > 0 ? goToDrives : openConnect}>{accounts.length > 0 ? 'Manage drives' : 'Add browser session'} <ArrowRight size={15} /></button><div className="mount-target"><HardDrive size={14} /><span><b>Virtual drive target</b><small>T: on Windows · /Volumes/TeraDrive on macOS · /mnt/terradrive on Linux</small></span></div><div className="privacy-note"><LockKeyhole size={14} /><span>A session cookie grants account access. Never share it.</span></div></div>
             <div className="activity-panel panel"><div className="side-heading"><h3>Recent activity</h3><button className="more-button" aria-label="More activity"><MoreHorizontal size={18} /></button></div><div className="activity-empty"><span className="activity-empty-icon"><Activity size={18} /></span><b>Nothing moving yet</b><p>Your recent cloud activity will show up here after connection.</p></div></div>
             <div className="tip-panel"><span className="tip-spark"><Sparkles size={16} /></span><div><b>A little tip</b><p>Choose what happens to local cache in Preferences.</p><button onClick={goToSettings}>Explore preferences <ArrowRight size={13} /></button></div></div>
         </aside>
@@ -186,15 +236,17 @@ function FilesPage({ files, query, folder, setFolder }: { files: CloudFile[]; qu
   </section>;
 }
 
-function AccountsPage({ accounts, onAdd }: { accounts: Array<{ id: string; email: string; mountPath: string }>; onAdd: () => void }) {
-  return <section className="content-wrap accounts-content"><div className="accounts-title-row"><div><div className="eyebrow">SEPARATE SESSIONS, SEPARATE DRIVES <span className="eyebrow-line" /></div><h1>Accounts & drives</h1><p className="intro-copy">One TeraBox email, one browser session, and one separate 1 TB drive mount.</p></div><button className="button-primary" onClick={onAdd}><Plus size={17} /> Connect another session</button></div>
-    <div className="account-summary"><div className="account-stat"><span className="account-stat-icon"><Cloud size={17} /></span><div><b>{accounts.length}</b><span>Connected sessions</span></div></div><div className="account-stat"><span className="account-stat-icon blue"><HardDrive size={17} /></span><div><b>{accounts.length}</b><span>Separate drive paths</span></div></div><div className="account-stat account-stat-note"><ShieldCheck size={16} /><span>Keep every email's session isolated and assign each account its own 1 TB drive mount.</span></div></div>
-    {accounts.length === 0 ? <div className="accounts-empty panel"><span className="accounts-empty-icon"><CloudOff size={20} /></span><h2>No sessions connected</h2><p>Add one browser session per TeraBox email. Each verified account can then have its own drive letter or mount folder.</p><button className="button-dark" onClick={onAdd}><Plus size={15} /> Add first session</button><small>Preview mode: account sign-in and mounting are not active yet.</small></div> : <div className="account-list">{accounts.map((account, index) => <div className="account-card panel" key={account.id}><div className="account-avatar">{index + 1}</div><div className="account-copy"><b>{account.email}</b><span>{account.mountPath}</span></div><span className="account-status">Not mounted</span><button className="more-button" aria-label={`Options for ${account.email}`}><MoreHorizontal size={17} /></button></div>)}</div>}
+function AccountsPage({ accounts, notice, onAdd, onMountChange, onRemove }: { accounts: TerraAccount[]; notice: string; onAdd: () => void; onMountChange: (accountId: string, mounted: boolean) => void; onRemove: (account: TerraAccount) => void }) {
+  const mountedCount = accounts.filter((account) => account.mounted).length;
+  return <section className="content-wrap accounts-content"><div className="accounts-title-row"><div><div className="eyebrow">SEPARATE SESSIONS, SEPARATE DRIVES <span className="eyebrow-line" /></div><h1>Accounts & drives</h1><p className="intro-copy">One TeraBox email, one browser session, and one separate virtual drive.</p></div><button className="button-primary" onClick={onAdd}><Plus size={17} /> Connect another session</button></div>
+    <div className="account-summary"><div className="account-stat"><span className="account-stat-icon"><Cloud size={17} /></span><div><b>{accounts.length}</b><span>Connected sessions</span></div></div><div className="account-stat"><span className="account-stat-icon blue"><HardDrive size={17} /></span><div><b>{mountedCount}</b><span>Mounted drives</span></div></div><div className="account-stat account-stat-note"><ShieldCheck size={16} /><span>Each email has a separate encrypted session and mount path.</span></div></div>
+    {notice && <div className="account-notice"><ShieldCheck size={15} /> {notice}</div>}
+    {accounts.length === 0 ? <div className="accounts-empty panel"><span className="accounts-empty-icon"><CloudOff size={20} /></span><h2>No sessions connected</h2><p>Add one browser session per TeraBox email. Each verified account gets its own drive letter or mount folder in File Manager.</p><button className="button-dark" onClick={onAdd}><Plus size={15} /> Add first session</button><small>{window.terraDesktop ? 'NDUS sessions are verified before being saved.' : 'Install the desktop build to add sessions and mount drives.'}</small></div> : <div className="account-list">{accounts.map((account, index) => <div className="account-card panel" key={account.id}><div className="account-avatar">{index + 1}</div><div className="account-copy"><b>{account.email}</b><span>{account.mountPath} · {account.quota ? `${formatBytes(account.quota.usedBytes)} of ${formatBytes(account.quota.totalBytes)} used` : 'Quota unavailable'}</span></div><span className={`account-status ${account.mounted ? 'mounted' : ''}`}>{account.mounted ? 'Mounted' : 'Not mounted'}</span><button className="account-action" onClick={() => onMountChange(account.id, account.mounted)}>{account.mounted ? 'Unmount' : 'Mount drive'}</button><button className="account-remove" onClick={() => onRemove(account)} aria-label={`Remove ${account.email}`}>Remove</button></div>)}</div>}
   </section>;
 }
 
 function TransfersPage({ openConnect }: { openConnect: () => void }) {
-  return <section className="content-wrap transfers-content"><div className="eyebrow">FILE ACTIVITY <span className="eyebrow-line" /></div><h1>Transfers</h1><p className="intro-copy">A clear view of what is moving, waiting, or complete.</p><div className="transfer-summary"><div className="transfer-stat"><span className="transfer-stat-icon"><ArrowUpFromLine size={16} /></span><div><b>0</b><span>Uploading</span></div></div><div className="transfer-stat"><span className="transfer-stat-icon blue"><ArrowDownToLine size={16} /></span><div><b>0</b><span>Downloading</span></div></div><div className="transfer-stat"><span className="transfer-stat-icon gray"><Check size={16} /></span><div><b>0</b><span>Completed today</span></div></div></div><div className="transfer-empty panel"><span className="transfer-empty-icon"><ArrowUpFromLine size={20} /></span><h2>Your transfer queue is clear</h2><p>When you start moving files, progress and status will appear here.</p><button className="button-primary" onClick={openConnect}><Cloud size={16} /> Connect cloud to get started</button><span className="sample-note">Transfers are unavailable in local preview mode.</span></div></section>;
+  return <section className="content-wrap transfers-content"><div className="eyebrow">FILE ACTIVITY <span className="eyebrow-line" /></div><h1>Transfers</h1><p className="intro-copy">A clear view of what is moving, waiting, or complete.</p><div className="transfer-summary"><div className="transfer-stat"><span className="transfer-stat-icon"><ArrowUpFromLine size={16} /></span><div><b>0</b><span>Uploading</span></div></div><div className="transfer-stat"><span className="transfer-stat-icon blue"><ArrowDownToLine size={16} /></span><div><b>0</b><span>Downloading</span></div></div><div className="transfer-stat"><span className="transfer-stat-icon gray"><Check size={16} /></span><div><b>0</b><span>Completed today</span></div></div></div><div className="transfer-empty panel"><span className="transfer-empty-icon"><ArrowUpFromLine size={20} /></span><h2>Your transfer queue is clear</h2><p>File-manager transfers run through the mounted drive. A detailed transfer queue is not surfaced in this screen yet.</p><button className="button-primary" onClick={openConnect}><Plus size={16} /> Add a drive session</button><span className="sample-note">Account-level mounts are managed in Accounts & drives.</span></div></section>;
 }
 
 function SettingsPage({ autoClear, setAutoClear, launchAtLogin, setLaunchAtLogin, notifications, setNotifications, onSave, saved, appInfo }: { autoClear: boolean; setAutoClear: (value: boolean) => void; launchAtLogin: boolean; setLaunchAtLogin: (value: boolean) => void; notifications: boolean; setNotifications: (value: boolean) => void; onSave: () => void; saved: boolean; appInfo: { version: string; platform: string } | null }) {
@@ -203,7 +255,7 @@ function SettingsPage({ autoClear, setAutoClear, launchAtLogin, setLaunchAtLogin
       <div className="settings-card panel"><div className="settings-card-heading"><span className="settings-icon"><HardDrive size={17} /></span><div><h2>Storage & cache</h2><p>Choose how temporary files are handled.</p></div></div><div className="settings-option"><div><b>Clear cache after uploads</b><p>Remove temporary upload data when a transfer completes.</p></div><Toggle checked={autoClear} onChange={setAutoClear} /></div><div className="cache-location"><div className="cache-location-icon"><Folder size={16} /></div><div><small>CACHE LOCATION</small><b>Default application folder</b></div><button disabled title="Available when desktop storage is connected">Change</button></div><div className="cache-meter"><div><span>Current cache in preview</span><b>32 GB <em>sample</em></b></div><div className="cache-track"><span /></div></div></div>
       <div className="settings-card panel"><div className="settings-card-heading"><span className="settings-icon blue"><Bell size={17} /></span><div><h2>Desktop behavior</h2><p>Decide how TerraDrive fits into your day.</p></div></div><div className="settings-option"><div><b>Launch when I sign in</b><p>Open TerraDrive automatically when your computer starts.</p></div><Toggle checked={launchAtLogin} onChange={setLaunchAtLogin} /></div><div className="settings-option no-border"><div><b>Transfer notifications</b><p>Get a desktop notice when file activity completes.</p></div><Toggle checked={notifications} onChange={setNotifications} /></div></div>
       <div className="settings-save-row"><span>{saved ? <><Check size={14} /> Preferences saved on this device</> : 'Changes are kept on this device.'}</span><button className="button-primary" onClick={onSave}>{saved ? 'Saved' : 'Save preferences'}</button></div>
-    </div><aside className="settings-aside"><div className="about-card panel"><div className="about-mark"><span className="brand-mark"><span /><span /><span /></span></div><h3>TerraDrive</h3><p>A considered way to work with your cloud files.</p><div className="about-meta"><span>Version</span><b>{appInfo?.version ?? '0.1.0'}</b></div><div className="about-meta"><span>Environment</span><b>{appInfo?.platform ?? 'Web preview'}</b></div><div className="about-preview"><span className="status-dot" /> Preview build</div></div><div className="privacy-card"><LockKeyhole size={16} /><div><b>Privacy first</b><p>This preview does not send data anywhere. Preferences are stored locally in this browser.</p></div></div></aside></div>
+    </div><aside className="settings-aside"><div className="about-card panel"><div className="about-mark"><span className="brand-mark"><span /><span /><span /></span></div><h3>TerraDrive</h3><p>A considered way to work with your cloud files.</p><div className="about-meta"><span>Version</span><b>{appInfo?.version ?? '0.1.0'}</b></div><div className="about-meta"><span>Environment</span><b>{appInfo?.platform ?? 'Web preview'}</b></div><div className="about-preview"><span className="status-dot" /> Preview build</div></div><div className="privacy-card"><LockKeyhole size={16} /><div><b>Privacy first</b><p>{window.terraDesktop ? 'Session values stay encrypted on this device; requests go directly from the native helper to TeraBox.' : 'This browser preview sends no account data. Preferences are stored locally in this browser.'}</p></div></div></aside></div>
   </section>;
 }
 
@@ -211,8 +263,35 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (value: boo
   return <button className={`toggle ${checked ? 'on' : ''}`} role="switch" aria-checked={checked} onClick={() => onChange(!checked)}><span /></button>;
 }
 
-function ConnectDialog({ onClose }: { onClose: () => void }) {
-  return <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="connect-dialog" role="dialog" aria-modal="true" aria-labelledby="connect-title"><button className="dialog-close" onClick={onClose} aria-label="Close"><X size={18} /></button><div className="dialog-mark"><Cloud size={23} /></div><div className="eyebrow">ACCOUNT SETUP <span className="eyebrow-line" /></div><h2 id="connect-title">Session-based drive access is not wired yet</h2><p>The intended flow is to add one browser session for each TeraBox email, validate each account separately, then mount each account as its own virtual drive in File Manager. This preview has no verified provider or mount helper yet—do not paste any session cookie here.</p><div className="dialog-checklist"><div><span><Check size={13} /></span> A browser session cookie is a password-equivalent secret</div><div><span><Check size={13} /></span> This preview has no credential field and sends no requests</div><div><span><Check size={13} /></span> File-manager mounting will need OS-specific drivers</div></div><div className="dialog-actions"><button className="button-dark" onClick={onClose}>Understood</button></div></section></div>;
+function ConnectDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (account: TerraAccount, warning: string | null) => void }) {
+  const [email, setEmail] = useState('');
+  const [sessionCookie, setSessionCookie] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const desktopAvailable = Boolean(window.terraDesktop);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!window.terraDesktop) {
+      setError('Session connection is available in the installed desktop app, not this browser preview.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const result = await window.terraDesktop.accounts.add({ email, sessionCookie });
+      setSessionCookie('');
+      onAdded(result.account, result.warning);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not verify this session.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}><section className="connect-dialog" role="dialog" aria-modal="true" aria-labelledby="connect-title"><button className="dialog-close" onClick={onClose} aria-label="Close" disabled={busy}><X size={18} /></button><div className="dialog-mark"><Cloud size={23} /></div><div className="eyebrow">ADD A DRIVE SESSION <span className="eyebrow-line" /></div><h2 id="connect-title">Connect a TeraBox account</h2><p>Each email gets its own isolated session and a separate drive mount. Your session ID is a password-equivalent secret.</p>
+    {desktopAvailable ? <form className="session-form" onSubmit={submit}><label>Email used for this TeraBox account<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="off" required maxLength={254} placeholder="you@example.com" /></label><label>Browser session ID (NDUS)<input type="password" value={sessionCookie} onChange={(event) => setSessionCookie(event.target.value)} autoComplete="new-password" required maxLength={16000} spellCheck={false} placeholder="Paste NDUS value or ndus=…" /></label><small className="session-help">In your browser's site-cookie storage, copy the <b>ndus</b> cookie value for TeraBox. It is verified, encrypted with your OS credential store, and never saved in browser storage or logs.</small>{error && <div className="session-error" role="alert">{error}</div>}<div className="dialog-actions"><button type="button" className="button-dark" onClick={onClose} disabled={busy}>Cancel</button><button type="submit" className="button-primary" disabled={busy || !email.trim() || !sessionCookie.trim()}>{busy ? 'Verifying & mounting…' : 'Verify and mount drive'}</button></div></form> : <><div className="dialog-checklist"><div><span><Check size={13} /></span> One email and one session per drive</div><div><span><Check size={13} /></span> Session values are never sent to this preview</div><div><span><Check size={13} /></span> Use the installed desktop build to connect securely</div></div>{error && <div className="session-error" role="alert">{error}</div>}<div className="dialog-actions"><button className="button-dark" onClick={onClose}>Understood</button></div></>}
+  </section></div>;
 }
 
 export default App;
