@@ -1,3 +1,9 @@
+## TerraDrive 0.2.7 — correct Android top inset spacing
+
+- Removed the extra safe-area top padding from the Android app shell and mobile header. The native Android window already keeps the WebView below the status bar, so applying the top inset again had pushed the header and page content too far down.
+- Retained the system-owned status/navigation bars and the bottom gesture-area spacing. Bumped Android versionCode for the corrective APK.
+- Rebuilt all platform installers and Android APK. Verify the top edge on the affected physical device after installing.
+
 ## TerraDrive 0.2.6 — Android polish, consistent branding, and update checks
 
 - Android now explicitly keeps system bars outside the app viewport, prevents fullscreen/cutout layout, uses matching status/navigation bar colors, and adds safe-area spacing to the mobile shell. The compact five-tab layout and readable settings cards remain mobile-first.
