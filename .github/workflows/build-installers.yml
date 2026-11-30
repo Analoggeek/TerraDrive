@@ -155,13 +155,37 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Release tag must be a semantic version such as v0.1.0" >&2
-            exit 1
+          {
+            echo "Publishing desktop release ${RELEASE_TAG} from ${GITHUB_SHA}"
+            find release-assets -maxdepth 2 -type f -printf '%p (%s bytes)\\n' | sort
+            if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Release tag must be a semantic version such as v0.1.0" >&2
+              exit 1
+            fi
+            if ! find release-assets -maxdepth 2 -type f -print -quit | grep -q .; then
+              echo "No installer files were downloaded from the package jobs." >&2
+              exit 1
+            fi
+            if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+              echo "Release already exists; updating its installer assets."
+            else
+              gh release create "$RELEASE_TAG" \
+                --target "$GITHUB_SHA" \
+                --title "TerraDrive ${RELEASE_TAG}" \
+                --notes-file RELEASE_NOTES.md
+            fi
+            gh release upload "$RELEASE_TAG" release-assets/* --clobber
+            gh release edit "$RELEASE_TAG" --latest
+          } 2>&1 | tee release-publish.log
+      - name: Surface release error in check annotations
+        if: failure()
+        shell: bash
+        run: |
+          if [ -f release-publish.log ]; then
+            excerpt=$(tail -n 20 release-publish.log | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{ printf "%s%%0A", $0 }')
+            echo "::error title=Release publishing output::${excerpt}"
+            echo "### Release publishing output (last 120 lines)" >> "$GITHUB_STEP_SUMMARY"
+            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 120 release-publish.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
           fi
-          test -n "$(find release-assets -maxdepth 1 -type f -print -quit)"
-          gh release create "$RELEASE_TAG" release-assets/* \
-            --target "$GITHUB_SHA" \
-            --title "TerraDrive ${RELEASE_TAG}" \
-            --notes-file RELEASE_NOTES.md \
-            --latest
