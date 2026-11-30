@@ -10,7 +10,6 @@ let driveController;
 let fileService;
 let mainWindow;
 let preferencesPath;
-let quitting = false;
 const defaultPreferences = { launchAtLogin: false, notifications: true };
 
 async function readPreferences() {
@@ -163,13 +162,6 @@ app.whenReady().then(async () => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
-});
-
-app.on('before-quit', (event) => {
-  if (quitting || !driveController) return;
-  event.preventDefault();
-  quitting = true;
-  driveController.stopAll().finally(() => app.quit());
 });
 
 app.on('window-all-closed', () => {

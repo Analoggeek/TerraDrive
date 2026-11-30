@@ -1,3 +1,10 @@
+## TerraDrive 0.2.3 — macFUSE setup and persistent desktop mounts
+
+- macOS setup now has an in-app “Step 1 · Download macFUSE” action that opens the official macFUSE site, followed by clear install, system-approval, restart-if-requested, and retry steps. macFUSE remains a separately installed system component; TerraDrive cannot approve it for the user.
+- Desktop rclone mounts now run detached from the app window/process on Windows, macOS, and Linux. Closing TerraDrive no longer intentionally unmounts drives; reopening the app reattaches to verified still-running mount processes. Explicit Unmount or Remove still stops that drive. OS shutdown ends active mounts; saved drives are restored when TerraDrive next starts.
+- Added a private local process registry containing process IDs and mount paths only (no session credentials), plus checks to avoid adopting unrelated processes.
+- Builds and unit tests cannot substitute for testing FUSE/WinFsp mounts on physical machines. Verify driver approval and live mounts on each target OS.
+
 ## TerraDrive 0.2.2 — live files, driver guidance, and shortcuts
 
 - Removed fabricated storage totals, file rows, and transfer counts from the desktop app. Account quota is refreshed from TeraBox periodically and can be refreshed manually; mounted directory contents update every five seconds.

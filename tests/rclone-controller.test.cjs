@@ -23,6 +23,71 @@ test('distinguishes mount-driver failures from rejected sessions', () => {
   assert.match(makeController('darwin').mountPrerequisiteMessage('401 unauthorized'), /rejected this session/i);
 });
 
+test('reattaches to the saved detached mount process instead of trying to mount twice', async (t) => {
+  const fs = require('node:fs/promises');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { RcloneController } = require('../desktop/rclone-controller.cjs');
+  const appPath = await fs.mkdtemp(path.join(os.tmpdir(), 'terradrive-process-test-'));
+  t.after(() => fs.rm(appPath, { recursive: true, force: true }));
+  const account = { id: 'account-123', email: 'test@example.com', mountPath: path.join(appPath, 'drive') };
+  await fs.writeFile(path.join(appPath, 'mount-processes.v1.json'), JSON.stringify({ version: 1, records: [{ accountId: account.id, pid: 456, mountPath: account.mountPath }] }));
+  const controller = new RcloneController({
+    store: { list: async () => [account] },
+    resourcesPath: appPath,
+    appPath,
+    processInspector: async (pid, binaryPath, mountPath) => pid === 456 && binaryPath === '/fake/rclone' && mountPath === account.mountPath,
+  });
+  controller.getBinaryPath = () => '/fake/rclone';
+  await controller.restoreSavedMounts();
+  assert.deepEqual(await controller.listAccounts(), [{ ...account, mounted: true }]);
+  assert.equal(controller.mounts.get(account.id).child, null);
+  assert.equal(controller.mounts.get(account.id).persistent, true);
+});
+
+test('starts a detached mount so app exit does not own its lifetime, and explicit unmount stops it', async (t) => {
+  const fs = require('node:fs/promises');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { EventEmitter } = require('node:events');
+  const { PassThrough } = require('node:stream');
+  const { RcloneController } = require('../desktop/rclone-controller.cjs');
+  const appPath = await fs.mkdtemp(path.join(os.tmpdir(), 'terradrive-detached-test-'));
+  t.after(() => fs.rm(appPath, { recursive: true, force: true }));
+  const account = { id: 'account-456', email: 'test@example.com', mountPath: path.join(appPath, 'drive') };
+  let child;
+  let spawnOptions;
+  const controller = new RcloneController({
+    store: { get: async () => account, getSession: async () => 'never-store-this-session' },
+    resourcesPath: appPath,
+    appPath,
+    spawnProcess: (_binary, _args, options) => {
+      spawnOptions = options;
+      child = new EventEmitter();
+      child.pid = 789;
+      child.exitCode = null;
+      child.stderr = new PassThrough();
+      child.unref = () => { child.unreferenced = true; };
+      child.kill = (signal) => { child.exitCode = 0; setImmediate(() => child.emit('exit', 0, signal)); return true; };
+      setImmediate(() => child.stderr.write('Mounting on local mount path'));
+      return child;
+    },
+  });
+  controller.mountDriverStatus = () => true;
+  controller.getBinaryPath = () => '/fake/rclone';
+  controller.writeTemporaryConfig = async () => ({ directory: path.join(appPath, 'temporary'), configPath: 'fake.conf', remote: 'tdaccount' });
+  controller.cleanTemporaryConfig = async () => undefined;
+  assert.deepEqual(await controller.mountAccount(account.id), { mounted: true });
+  assert.equal(spawnOptions.detached, true);
+  assert.equal(spawnOptions.stdio, 'ignore');
+  assert.equal(child.unreferenced, true);
+  const registryText = await fs.readFile(path.join(appPath, 'mount-processes.v1.json'), 'utf8');
+  assert.equal(registryText.includes('never-store-this-session'), false);
+  assert.match(registryText, /account-456/);
+  await controller.unmountAccount(account.id);
+  assert.deepEqual(await controller.readProcessRegistry(), []);
+});
+
 test('parses JSON quota and rclone human-readable quota output', () => {
   assert.deepEqual(parseQuota('{"total":1099511627776,"used":2684354560}'), {
     totalBytes: 1099511627776,

@@ -234,7 +234,7 @@ h1 span { color: #a8baad; font-weight: 400; }
 .settings-save-row { display: flex; align-items: center; justify-content: space-between; padding: 2px 0; color: #849188; font-size: 8px; }.settings-save-row span { display: flex; align-items: center; gap: 5px; color: #a8d794; }.settings-save-row .button-primary { height: 32px; font-size: 9px; }
 .settings-aside { display: grid; gap: 11px; }
 .about-card { padding: 17px; text-align: center; }.about-mark { display: grid; place-items: center; width: 48px; height: 48px; margin: 0 auto 8px; border: 1px solid #39463a; border-radius: 13px; background: #253127; }.about-card h3 { margin: 0 0 4px; font-size: 12px; }.about-card>p { margin: 0 auto 16px; max-width: 180px; color: #829087; font-size: 8px; line-height: 1.5; }.about-meta { display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid #2a352e; color: #839087; font-size: 8px; }.about-meta b { color: #c4d0c7; font-weight: 550; }.about-preview { display: flex; align-items: center; justify-content: center; gap: 7px; margin-top: 10px; padding: 8px; border-radius: 6px; color: #b6c3b9; background: #212a24; font-size: 8px; }.about-preview .status-dot { margin: 0; width: 6px; height: 6px; }
-.privacy-card { display: flex; gap: 9px; padding: 13px; border: 1px solid #3b4132; border-radius: 9px; color: #dbc98e; background: #22261d; }.privacy-card b { color: #d5d6bc; font-size: 9px; }.privacy-card p { margin: 5px 0 0; color: #919484; font-size: 8px; line-height: 1.55; }
+.privacy-card { display: flex; gap: 9px; padding: 13px; border: 1px solid #3b4132; border-radius: 9px; color: #dbc98e; background: #22261d; }.privacy-card b { color: #d5d6bc; font-size: 9px; }.privacy-card p { margin: 5px 0 0; color: #919484; font-size: 8px; line-height: 1.55; }.privacy-card .driver-steps { margin: 7px 0 4px; padding-left: 15px; color: #a9aa9c; font-size: 8px; line-height: 1.65; }.privacy-card .driver-steps li + li { margin-top: 3px; }.privacy-card .driver-steps b { color: #d5d6bc; font-size: inherit; }.driver-steps-inline { flex-basis: 100%; margin-left: 24px; color: #a9aa9c; font-size: 8px; line-height: 1.5; }
 .dialog-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px; background: #080c0aaf; backdrop-filter: blur(4px); }
 .connect-dialog { position: relative; width: min(430px,100%); padding: 27px; border: 1px solid #435044; border-radius: 14px; background: #19221d; box-shadow: 0 20px 80px #0008; }
 .dialog-close { position: absolute; top: 14px; right: 14px; display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid #344039; border-radius: 6px; color: #93a096; background: #202a24; cursor: pointer; }
@@ -430,7 +430,7 @@ h1 span { color: #a8baad; font-weight: 400; }
 .transfer-activity-list span { color: #839087; font-size: 9px; }
 .shortcut-row { min-height: 45px; }
 .shortcut-row kbd { padding: 5px 7px; border: 1px solid #39453d; border-radius: 6px; color: #c9d5cc; background: #1c251f; font-size: 9px; white-space: nowrap; }
-.driver-notice { align-items: center; margin: 2px 0 14px; }
+.driver-notice { align-items: center; flex-wrap: wrap; margin: 2px 0 14px; }
 .driver-notice.driver-ready { border-color: #354b38; }
 .driver-notice.driver-missing { border-color: #635238; color: #e2c89c; background: #2d281f; }
 .driver-notice .text-action,.global-notice .text-action { flex: none; margin-left: auto; padding: 4px 0; }

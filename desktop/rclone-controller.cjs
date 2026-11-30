@@ -1,4 +1,6 @@
-const { spawn } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const execFileAsync = promisify(execFile);
 const { randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
@@ -7,6 +9,23 @@ const path = require('node:path');
 
 function safeRemoteName(id) {
   return `td${id.replaceAll('-', '').slice(0, 12)}`;
+}
+
+async function inspectRcloneProcess(pid, binaryPath, mountPath, platform = process.platform) {
+  if (!Number.isSafeInteger(pid) || pid < 2) return false;
+  try {
+    let command;
+    if (platform === 'win32') {
+      const script = `$p=Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}'; if ($p) { $p.CommandLine }`;
+      ({ stdout: command } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', timeout: 5000 }));
+    } else {
+      ({ stdout: command } = await execFileAsync('ps', ['-ww', '-p', String(pid), '-o', 'command='], { encoding: 'utf8', timeout: 5000 }));
+    }
+    const normalized = command.toLowerCase();
+    return normalized.includes(path.basename(binaryPath).toLowerCase())
+      && normalized.includes(String(mountPath).toLowerCase())
+      && /\bmount\b/.test(normalized);
+  } catch { return false; }
 }
 
 function normalizeSession(value) {
@@ -47,13 +66,45 @@ function parseQuota(text) {
 }
 
 class RcloneController {
-  constructor({ store, resourcesPath, appPath, platform = process.platform, arch = process.arch }) {
+  constructor({ store, resourcesPath, appPath, platform = process.platform, arch = process.arch, processInspector = inspectRcloneProcess, terminateProcess = (pid) => process.kill(pid, 'SIGTERM'), spawnProcess = spawn }) {
     this.store = store;
     this.resourcesPath = resourcesPath;
     this.appPath = appPath;
     this.platform = platform;
     this.arch = arch;
+    this.processInspector = processInspector;
+    this.terminateProcess = terminateProcess;
+    this.spawnProcess = spawnProcess;
+    this.registryPath = path.join(appPath, 'mount-processes.v1.json');
     this.mounts = new Map();
+  }
+
+  async readProcessRegistry() {
+    try {
+      const value = JSON.parse(await fs.readFile(this.registryPath, 'utf8'));
+      return Array.isArray(value.records) ? value.records.filter((record) => record && typeof record.accountId === 'string' && Number.isSafeInteger(record.pid) && record.pid > 1 && typeof record.mountPath === 'string') : [];
+    } catch { return []; }
+  }
+
+  async writeProcessRegistry(records) {
+    await fs.mkdir(path.dirname(this.registryPath), { recursive: true });
+    const tempPath = `${this.registryPath}.${process.pid}.${randomUUID()}.tmp`;
+    await fs.writeFile(tempPath, JSON.stringify({ version: 1, records }), { mode: 0o600 });
+    if (this.platform !== 'win32') await fs.chmod(tempPath, 0o600);
+    await fs.rename(tempPath, this.registryPath);
+    if (this.platform !== 'win32') await fs.chmod(this.registryPath, 0o600);
+  }
+
+  async saveMountProcess(accountId, pid, mountPath) {
+    const records = (await this.readProcessRegistry()).filter((record) => record.accountId !== accountId);
+    records.push({ accountId, pid, mountPath });
+    await this.writeProcessRegistry(records);
+  }
+
+  async forgetMountProcess(accountId, pid) {
+    const records = await this.readProcessRegistry();
+    const remaining = records.filter((record) => record.accountId !== accountId || (pid && record.pid !== pid));
+    await this.writeProcessRegistry(remaining);
   }
 
   getBinaryPath() {
@@ -200,9 +251,11 @@ class RcloneController {
     ];
     if (this.platform === 'win32') args.push('--volname', `TeraBox - ${account.email}`);
 
-    const child = spawn(binaryPath, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
-    const entry = { child, ready: false, directory: config.directory };
+    const child = this.spawnProcess(binaryPath, args, { detached: true, windowsHide: true, stdio: 'ignore' });
+    child.unref();
+    const entry = { child, pid: child.pid, ready: false, directory: config.directory, mountPath: account.mountPath };
     this.mounts.set(accountId, entry);
+    await this.saveMountProcess(accountId, child.pid, account.mountPath);
 
     await new Promise((resolve, reject) => {
       let stderr = '';
@@ -223,17 +276,19 @@ class RcloneController {
         if (child.exitCode !== null) fail();
         else finishReady();
       }, 3500);
-      child.stderr.on('data', (data) => {
+      child.stderr?.on('data', (data) => {
         stderr = (stderr + data.toString()).slice(-8192);
         if (/mounting on/i.test(stderr)) finishReady();
       });
       child.once('error', () => {
         this.mounts.delete(accountId);
+        this.forgetMountProcess(accountId, child.pid).catch(() => undefined);
         this.cleanTemporaryConfig(config.directory);
         fail();
       });
       child.once('exit', () => {
-        this.mounts.delete(accountId);
+        if (this.mounts.get(accountId) === entry) this.mounts.delete(accountId);
+        this.forgetMountProcess(accountId, child.pid).catch(() => undefined);
         this.cleanTemporaryConfig(config.directory);
         fail();
       });
@@ -242,6 +297,12 @@ class RcloneController {
     await this.cleanTemporaryConfig(config.directory);
     return { mounted: true };
     } catch (error) {
+      const entry = this.mounts.get(accountId);
+      if (entry && !entry.ready) {
+        this.mounts.delete(accountId);
+        entry.child.kill('SIGTERM');
+        await this.forgetMountProcess(accountId, entry.pid).catch(() => undefined);
+      }
       if (!this.mounts.has(accountId)) await this.cleanTemporaryConfig(config.directory);
       throw error;
     }
@@ -263,17 +324,32 @@ class RcloneController {
 
   async unmountAccount(accountId) {
     const entry = this.mounts.get(accountId);
-    if (!entry) return { mounted: false };
+    if (!entry) {
+      await this.forgetMountProcess(accountId).catch(() => undefined);
+      return { mounted: false };
+    }
     this.mounts.delete(accountId);
-    await new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        entry.child.kill('SIGKILL');
-        resolve();
-      }, 6000);
-      entry.child.once('exit', () => { clearTimeout(timer); resolve(); });
-      entry.child.kill('SIGTERM');
-    });
-    await this.cleanTemporaryConfig(entry.directory);
+    const pid = entry.pid ?? entry.child?.pid;
+    if (entry.child) {
+      await new Promise((resolve) => {
+        let settled = false;
+        const finish = () => { if (settled) return; settled = true; clearTimeout(timer); resolve(); };
+        const timer = setTimeout(() => {
+          try { entry.child.kill('SIGKILL'); } catch { /* Already stopped. */ }
+          finish();
+        }, 6000);
+        entry.child.once('exit', finish);
+        try { entry.child.kill('SIGTERM'); } catch { finish(); }
+      });
+    } else if (pid && await this.processInspector(pid, this.getBinaryPath(), entry.mountPath, this.platform)) {
+      try { this.terminateProcess(pid); } catch { /* Process may have exited between inspection and signal. */ }
+      const deadline = Date.now() + 6000;
+      while (Date.now() < deadline && await this.processInspector(pid, this.getBinaryPath(), entry.mountPath, this.platform)) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    await this.forgetMountProcess(accountId, pid).catch(() => undefined);
+    if (entry.directory) await this.cleanTemporaryConfig(entry.directory);
     return { mounted: false };
   }
 
@@ -288,14 +364,21 @@ class RcloneController {
 
   async restoreSavedMounts() {
     const accounts = await this.store.list();
+    const registry = await this.readProcessRegistry();
+    let binaryPath = null;
+    try { binaryPath = this.getBinaryPath(); } catch { /* Standard mount flow will report the missing helper. */ }
     for (const account of accounts) {
-      try { await this.mountAccount(account.id); } catch { /* Report as unmounted in the UI; never log tokens. */ }
+      const saved = registry.find((record) => record.accountId === account.id && record.mountPath === account.mountPath);
+      if (!saved || !binaryPath) continue;
+      if (await this.processInspector(saved.pid, binaryPath, account.mountPath, this.platform)) {
+        this.mounts.set(account.id, { child: null, pid: saved.pid, ready: true, persistent: true, directory: null, mountPath: account.mountPath });
+      } else {
+        await this.forgetMountProcess(account.id, saved.pid).catch(() => undefined);
+      }
     }
-  }
-
-  async stopAll() {
-    for (const accountId of [...this.mounts.keys()]) {
-      await this.unmountAccount(accountId).catch(() => undefined);
+    for (const account of accounts) {
+      if (this.mounts.has(account.id)) continue;
+      try { await this.mountAccount(account.id); } catch { /* Report as unmounted in the UI; never log tokens. */ }
     }
   }
 }
