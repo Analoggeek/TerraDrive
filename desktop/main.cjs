@@ -36,7 +36,7 @@ function createWindow() {
     window.loadURL(devUrl);
     if (process.env.TERRADRIVE_OPEN_DEVTOOLS === '1') window.webContents.openDevTools();
   } else {
-    window.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+    window.loadFile(path.join(__dirname, '..', 'dist', 'app.html'));
   }
 }
 
