@@ -544,3 +544,13 @@ button:focus-visible,input:focus-visible,select:focus-visible { outline:2px soli
 .transfer-error { color:#ffb3a9 !important; white-space:normal; }
 .transfer-history-empty { color:#829087; font-size:12px; }
 @media (max-width:720px) { .transfer-card { padding:13px; } .transfer-section-heading { margin-top:22px; } }
+
+
+.file-select { width:15px; height:15px; margin:0 4px; accent-color:#9bdc79; cursor:pointer; }
+.bulk-toolbar { display:flex; align-items:center; gap:10px; padding:10px 14px; margin:0 0 12px; border:1px solid #39483c; border-radius:10px; background:#1d2921; color:#dce9df; font-size:12px; }
+.bulk-toolbar span { flex:1; font-weight:650; }
+.bulk-toolbar button { border:0; border-radius:7px; padding:7px 11px; color:#cbd8ce; background:#2b3a2e; cursor:pointer; }
+.bulk-toolbar .bulk-delete { color:#ffe1dc; background:#653b35; }
+.file-row { grid-template-columns:22px minmax(180px,2fr) minmax(80px,1fr) minmax(110px,1fr) minmax(70px,.6fr) 34px; }
+.file-table-head { grid-template-columns:22px minmax(180px,2fr) minmax(80px,1fr) minmax(110px,1fr) minmax(70px,.6fr) 34px; }
+@media (max-width:720px) { .bulk-toolbar { position:sticky; bottom:12px; z-index:4; box-shadow:0 8px 24px #0005; } }
