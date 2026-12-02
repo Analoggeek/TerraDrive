@@ -61,6 +61,7 @@ final class AndroidDriveStore {
             JSONObject record = new JSONObject();
             record.put("id", id);
             record.put("email", email);
+            record.put("displayName", email.length() > 64 ? email.substring(0, 64) : email);
             java.text.SimpleDateFormat timestamp = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US);
             timestamp.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
             record.put("createdAt", timestamp.format(new Date()));
@@ -93,6 +94,27 @@ final class AndroidDriveStore {
         }
     }
 
+    void setDisplayName(String id, String value) throws Exception {
+        String name = value == null ? "" : value.trim();
+        boolean hasControl = false;
+        for (int i = 0; i < name.length(); i++) hasControl |= Character.isISOControl(name.charAt(i));
+        if (name.isEmpty() || name.length() > 64 || hasControl) {
+            throw new IllegalArgumentException("Drive name must be 1–64 characters without control characters.");
+        }
+        synchronized (lock) {
+            List<JSONObject> accounts = list();
+            boolean found = false;
+            for (JSONObject account : accounts) {
+                if (id.equals(account.optString("id"))) {
+                    account.put("displayName", name);
+                    found = true;
+                }
+            }
+            if (!found) throw new IllegalArgumentException("Drive account not found.");
+            save(accounts);
+        }
+    }
+
     void remove(String id) throws Exception {
         synchronized (lock) {
             List<JSONObject> accounts = list();
@@ -114,6 +136,7 @@ final class AndroidDriveStore {
         JSONObject safe = new JSONObject();
         safe.put("id", record.getString("id"));
         safe.put("email", record.getString("email"));
+        safe.put("displayName", record.optString("displayName", record.getString("email")));
         safe.put("mountPath", "Android Files");
         safe.put("quota", JSONObject.NULL);
         safe.put("mounted", record.optBoolean("mounted", true));

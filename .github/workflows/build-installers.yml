@@ -10,7 +10,7 @@ on:
       release_tag:
         description: Semver tag for this release (for example v0.1.0)
         type: string
-        default: v0.2.1
+        default: v0.2.20
   push:
     branches:
       - main
@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15, ubuntu-24.04]
+        os: [windows-latest, macos-15-intel, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -146,13 +146,30 @@ jobs:
       - run: npm run build:android
       - name: Assemble installable Android APK
         shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          set -o pipefail
+          set -euo pipefail
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug 2>&1 | tee ../android-gradle-build.log
+          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+            if [[ -z "${ANDROID_KEY_ALIAS:-}" || -z "${ANDROID_KEYSTORE_PASSWORD:-}" || -z "${ANDROID_KEY_PASSWORD:-}" ]]; then
+              echo "Android signing secrets are incomplete; provide alias and both passwords along with the keystore."
+              exit 1
+            fi
+            export TERRADRIVE_KEYSTORE_PATH="$RUNNER_TEMP/terradrive-upload-key.jks"
+            export TERRADRIVE_KEY_ALIAS="$ANDROID_KEY_ALIAS"
+            export TERRADRIVE_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+            export TERRADRIVE_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$TERRADRIVE_KEYSTORE_PATH"
+            trap 'rm -f "$TERRADRIVE_KEYSTORE_PATH"' EXIT
+          fi
+          ./gradlew assembleRelease 2>&1 | tee ../android-gradle-build.log
           mkdir -p ../release
-          cp app/build/outputs/apk/debug/app-debug.apk ../release/TerraDrive-Android-0.2.1.apk
+          cp app/build/outputs/apk/release/app-release.apk ../release/TerraDrive-Android-0.2.20.apk
       - name: Surface Android package logs on failure
         if: failure()
         shell: bash
@@ -168,7 +185,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: terradrive-Android-APK
-          path: release/TerraDrive-Android-0.2.1.apk
+          path: release/TerraDrive-Android-0.2.20.apk
           if-no-files-found: error
           retention-days: 30
 

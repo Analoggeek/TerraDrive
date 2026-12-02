@@ -9,9 +9,11 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.ParcelFileDescriptor;
+import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsProvider;
 import android.webkit.MimeTypeMap;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -27,6 +29,7 @@ import java.util.Locale;
 /** Android Storage Access Framework provider exposing each saved TeraBox account as a Files root. */
 public final class TerraDocumentsProvider extends DocumentsProvider {
     static final String AUTHORITY = "com.terradrive.mobile.documents";
+    private static final long MAX_UPLOAD_BYTES = 4L * 1024L * 1024L * 1024L;
     private static final String[] ROOT_COLUMNS = {
             DocumentsContract.Root.COLUMN_ROOT_ID,
             DocumentsContract.Root.COLUMN_DOCUMENT_ID,
@@ -76,7 +79,7 @@ public final class TerraDocumentsProvider extends DocumentsProvider {
                 MatrixCursor.RowBuilder row = cursor.newRow();
                 row.add(DocumentsContract.Root.COLUMN_ROOT_ID, id);
                 row.add(DocumentsContract.Root.COLUMN_DOCUMENT_ID, encodeId(id, ""));
-                row.add(DocumentsContract.Root.COLUMN_TITLE, "TerraDrive · " + account.optString("email", "TeraBox"));
+                row.add(DocumentsContract.Root.COLUMN_TITLE, "TerraDrive · " + account.optString("displayName", account.optString("email", "TeraBox")));
                 row.add(DocumentsContract.Root.COLUMN_FLAGS,
                         DocumentsContract.Root.FLAG_SUPPORTS_CREATE
                                 | DocumentsContract.Root.FLAG_SUPPORTS_IS_CHILD);
@@ -95,7 +98,7 @@ public final class TerraDocumentsProvider extends DocumentsProvider {
         try {
             JSONObject account = requireAccount(id.accountId);
             if (id.path.isEmpty()) {
-                addDocumentRow(cursor, documentId, account.optString("email", "TeraBox"),
+                addDocumentRow(cursor, documentId, account.optString("displayName", account.optString("email", "TeraBox")),
                         DocumentsContract.Document.MIME_TYPE_DIR,
                         DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE,
                         0L, System.currentTimeMillis());
@@ -175,6 +178,67 @@ public final class TerraDocumentsProvider extends DocumentsProvider {
         }
     }
 
+    @Override public String copyDocument(String sourceDocumentId, String targetParentDocumentId) throws FileNotFoundException {
+        DocId source = decodeId(sourceDocumentId);
+        DocId targetParent = decodeId(targetParentDocumentId);
+        if (source.path.isEmpty() || !source.accountId.equals(targetParent.accountId)) {
+            throw new FileNotFoundException("Copying account roots or copying between accounts is not supported.");
+        }
+        String originalName = source.path.substring(source.path.lastIndexOf('/') + 1);
+        try {
+            requireAccount(source.accountId);
+            JSONObject entry = findEntry(source.accountId, source.path);
+            ensureCopyWithinLimit(source.accountId, source.path, entry);
+            JSONArray siblings = rclone.list(source.accountId, targetParent.path);
+            String name = availableCopyName(siblings, originalName, entry.optBoolean("IsDir"));
+            String targetPath = targetParent.path.isEmpty() ? name : targetParent.path + "/" + name;
+            String sourceRemote = rclone.remotePath(source.accountId, source.path);
+            String targetRemote = rclone.remotePath(source.accountId, targetPath);
+            if (entry.optBoolean("IsDir")) rclone.run(source.accountId, "copy", sourceRemote, targetRemote);
+            else rclone.run(source.accountId, "copyto", sourceRemote, targetRemote);
+            notifyDocumentChanges(source.accountId, targetParent.path);
+            return encodeId(source.accountId, targetPath);
+        } catch (Exception exception) {
+            throw asFileNotFound("Could not copy this TeraBox item. Files over 4 GiB are blocked before copying.", exception);
+        }
+    }
+
+    private String availableCopyName(JSONArray siblings, String originalName, boolean directory) throws Exception {
+        boolean occupied = false;
+        for (int i = 0; i < siblings.length(); i++) {
+            if (originalName.equals(siblings.getJSONObject(i).optString("Name"))) { occupied = true; break; }
+        }
+        if (!occupied) return originalName;
+        int dot = directory ? -1 : originalName.lastIndexOf('.');
+        String extension = dot > 0 ? originalName.substring(dot) : "";
+        String stem = extension.isEmpty() ? originalName : originalName.substring(0, dot);
+        for (int number = 1; number <= 999; number++) {
+            String suffix = number == 1 ? " (copy)" : " (copy " + number + ")";
+            String candidate = stem + suffix + extension;
+            boolean candidateExists = false;
+            for (int i = 0; i < siblings.length(); i++) {
+                if (candidate.equals(siblings.getJSONObject(i).optString("Name"))) { candidateExists = true; break; }
+            }
+            if (!candidateExists) return candidate;
+        }
+        throw new IOException("Could not choose a free name for the copy.");
+    }
+
+    private void ensureCopyWithinLimit(String accountId, String path, JSONObject entry) throws Exception {
+        if (!entry.optBoolean("IsDir")) {
+            if (entry.optLong("Size", 0L) > MAX_UPLOAD_BYTES) throw new IOException("This file is larger than the 4 GiB per-file limit.");
+            return;
+        }
+        JSONArray children = rclone.list(accountId, path);
+        for (int i = 0; i < children.length(); i++) {
+            JSONObject child = children.getJSONObject(i);
+            String childName = child.optString("Name", "");
+            if (childName.isEmpty() || childName.contains("/") || childName.equals(".") || childName.equals("..")) continue;
+            String childPath = path + "/" + childName;
+            ensureCopyWithinLimit(accountId, childPath, child);
+        }
+    }
+
     @Override public String moveDocument(String sourceDocumentId, String sourceParentDocumentId, String targetParentDocumentId) throws FileNotFoundException {
         DocId source = decodeId(sourceDocumentId);
         DocId oldParent = decodeId(sourceParentDocumentId);
@@ -213,6 +277,10 @@ public final class TerraDocumentsProvider extends DocumentsProvider {
             else if (!mode.contains("+") || mode.contains("t")) flags |= ParcelFileDescriptor.MODE_TRUNCATE;
             return ParcelFileDescriptor.open(local, flags, transferHandler, descriptor -> {
                 try {
+                    if (local.length() > MAX_UPLOAD_BYTES) {
+                        showUploadLimitNotice();
+                        return;
+                    }
                     rclone.run(id.accountId, "copyto", local.getAbsolutePath(), rclone.remotePath(id.accountId, id.path));
                     notifyDocumentChanges(id.accountId, parentPath(id.path));
                 } catch (Exception exception) {
@@ -224,6 +292,14 @@ public final class TerraDocumentsProvider extends DocumentsProvider {
         } catch (Exception exception) {
             throw asFileNotFound("Could not open this TeraBox file.", exception);
         }
+    }
+
+    private void showUploadLimitNotice() {
+        Context context = getContext();
+        if (context == null) return;
+        new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(context,
+                "Upload blocked: TerraDrive limits individual files to 4 GiB. Split this file into smaller parts.",
+                Toast.LENGTH_LONG).show());
     }
 
     @Override public boolean isChildDocument(String parentDocumentId, String documentId) {
@@ -255,7 +331,9 @@ public final class TerraDocumentsProvider extends DocumentsProvider {
     private void addEntryRow(MatrixCursor cursor, String accountId, String path, JSONObject entry) throws Exception {
         String name = entry.optString("Name", path.substring(path.lastIndexOf('/') + 1));
         boolean directory = entry.optBoolean("IsDir");
-        int flags = DocumentsContract.Document.FLAG_SUPPORTS_DELETE | DocumentsContract.Document.FLAG_SUPPORTS_RENAME;
+        int flags = DocumentsContract.Document.FLAG_SUPPORTS_DELETE
+                | DocumentsContract.Document.FLAG_SUPPORTS_RENAME
+                | DocumentsContract.Document.FLAG_SUPPORTS_COPY;
         if (directory) flags |= DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE;
         else flags |= DocumentsContract.Document.FLAG_SUPPORTS_WRITE;
         addDocumentRow(cursor, encodeId(accountId, path), name,
