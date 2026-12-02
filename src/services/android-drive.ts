@@ -10,6 +10,8 @@ interface TerraMobileBridge {
   setMounted(payload: { accountId: string; mounted: boolean }): Promise<void>;
   setDisplayName(payload: { accountId: string; displayName: string }): Promise<void>;
   listFiles(payload: { accountId: string; path: string }): Promise<{ entries: TerraDesktopFile[] }>;
+  uploadFiles(payload: { accountId: string; parentPath: string }): Promise<{ cancelled: boolean; names?: string[] }>;
+  downloadFile(payload: { accountId: string; path: string }): Promise<{ cancelled: boolean; name?: string }>;
   createFolder(payload: { accountId: string; parentPath: string; name: string }): Promise<void>;
   renameFile(payload: { accountId: string; path: string; name: string }): Promise<void>;
   moveFile(payload: { accountId: string; path: string; destinationFolder: string }): Promise<void>;
