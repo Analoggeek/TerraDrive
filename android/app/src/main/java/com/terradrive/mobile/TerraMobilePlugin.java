@@ -265,8 +265,8 @@ public final class TerraMobilePlugin extends Plugin {
     }
 
     private static String safeCloudPath(String value) {
-        String path = value == null ? "" : value.replace('\\\\', '/').replaceAll("^/+|/+$", "");
-        if (path.indexOf('\\0') >= 0 || path.equals("..") || path.startsWith("../") || path.contains("/../") || path.endsWith("/..")) {
+        String path = value == null ? "" : value.replace('\\', '/').replaceAll("^/+|/+$", "");
+        if (path.indexOf('\0') >= 0 || path.equals("..") || path.startsWith("../") || path.contains("/../") || path.endsWith("/..")) {
             throw new IllegalArgumentException("Invalid cloud path.");
         }
         return path;
@@ -274,7 +274,7 @@ public final class TerraMobilePlugin extends Plugin {
 
     private static String safeCloudName(String value) {
         String name = value == null ? "" : value.trim();
-        if (name.isEmpty() || name.equals(".") || name.equals("..") || name.contains("/") || name.contains("\\\\") || name.indexOf('\\0') >= 0) {
+        if (name.isEmpty() || name.equals(".") || name.equals("..") || name.contains("/") || name.contains("\\") || name.indexOf('\0') >= 0) {
             throw new IllegalArgumentException("Enter a valid file or folder name.");
         }
         return name;
