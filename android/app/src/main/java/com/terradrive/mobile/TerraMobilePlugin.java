@@ -136,6 +136,32 @@ public final class TerraMobilePlugin extends Plugin {
         } catch (Exception exception) { reject(call, "Could not read saved TeraBox accounts."); }
     }
 
+    @PluginMethod public void refreshQuota(PluginCall call) {
+        String accountId = call.getString("accountId", "");
+        new Thread(() -> {
+            try {
+                String output = rclone.run(accountId, "about", rclone.remotePath(accountId, ""));
+                long total = parseQuotaBytes(output, "Total");
+                long used = parseQuotaBytes(output, "Used");
+                if (total <= 0L) throw new IOException("TeraBox did not return a storage limit.");
+                store.setQuota(accountId, total, used);
+                JSONObject account = store.find(accountId);
+                JSObject response = new JSObject();
+                response.put("account", AndroidDriveStore.publicAccount(account));
+                call.resolve(response);
+            } catch (Exception exception) { call.reject("TeraBox quota is unavailable right now. Try again later."); }
+        }, "terradrive-quota").start();
+    }
+
+    private static long parseQuotaBytes(String output, String label) throws IOException {
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("(?im)^\\s*" + label + ":\\s*([0-9]+(?:\\.[0-9]+)?)\\s*(B|KiB|MiB|GiB|TiB)\\b").matcher(output);
+        if (!matcher.find()) throw new IOException("Quota field unavailable.");
+        double value = Double.parseDouble(matcher.group(1));
+        String unit = matcher.group(2);
+        int power = unit.equals("B") ? 0 : unit.equals("KiB") ? 1 : unit.equals("MiB") ? 2 : unit.equals("GiB") ? 3 : 4;
+        return (long) (value * Math.pow(1024, power));
+    }
+
     @PluginMethod public void addAccount(PluginCall call) {
         String email = call.getString("email", "").trim();
         String sessionInput = call.getString("sessionCookie", "");
