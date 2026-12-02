@@ -540,7 +540,7 @@ function TransfersPage({ actions, androidNative }: { actions: RecentAction[]; an
   const activeTransfers = transfers.filter((item) => item.state === 'running' || item.state === 'enqueued' || item.state === 'blocked');
   const history = transfers.filter((item) => !activeTransfers.includes(item));
   const label = (state: string) => state === 'enqueued' ? 'Queued' : state === 'running' ? 'In progress' : state === 'succeeded' ? 'Completed' : state === 'failed' ? 'Failed' : state === 'cancelled' ? 'Cancelled' : state;
-  const name = (item: AndroidTransfer) => item.current || (item.cloudPath ? item.cloudPath.split('/').pop() : '') || (item.direction === 'upload' ? 'Upload' : 'Download');
+  const name = (item: AndroidTransfer) => item.current || item.name || (item.cloudPath ? item.cloudPath.split('/').pop() : '') || (item.direction === 'upload' ? 'Upload' : 'Download');
   return <section className="content-wrap transfers-content">
     <div className="eyebrow">FILE ACTIVITY</div><h1>Transfers & activity</h1>
     <p className="intro-copy">{androidNative ? 'Android transfers are managed by WorkManager and can continue while TerraDrive is in the background.' : 'Completed uploads and downloads started in TerraDrive are recorded here.'}</p>
