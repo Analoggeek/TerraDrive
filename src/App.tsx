@@ -141,7 +141,7 @@ function App() {
   }, [accountIds]);
 
   useEffect(() => {
-    if (isAndroidNative || !window.terraDesktop || !selectedAccount?.mounted) {
+    if ((!isAndroidNative && !window.terraDesktop) || !selectedAccount?.mounted) {
       setEntries([]);
       setFilesBusy(false);
       return;
@@ -150,7 +150,9 @@ function App() {
     const refresh = async () => {
       try {
         setFilesBusy(true);
-        const items = await window.terraDesktop!.files.list(selectedAccount.id, folder);
+        const items = isAndroidNative
+          ? (await androidDrive.listFiles({ accountId: selectedAccount.id, path: folder })).entries
+          : await window.terraDesktop!.files.list(selectedAccount.id, folder);
         if (active) { setEntries(items); setFileNotice(''); }
       } catch (error) {
         if (active) { setEntries([]); setFileNotice(error instanceof Error ? error.message : 'Could not read the mounted drive.'); }
@@ -176,21 +178,27 @@ function App() {
     setAccountNotice(failed ? `Quota refreshed for ${accounts.length - failed} account(s); ${failed} could not be refreshed.` : 'Live quota refreshed from TeraBox.');
   };
   const refreshFilesNow = async () => {
-    if (window.terraDesktop && selectedAccount?.mounted) {
+    if ((window.terraDesktop || isAndroidNative) && selectedAccount?.mounted) {
       setFilesBusy(true);
-      try { setEntries(await window.terraDesktop.files.list(selectedAccount.id, folder)); setFileNotice(''); }
+      try {
+        const items = isAndroidNative
+          ? (await androidDrive.listFiles({ accountId: selectedAccount.id, path: folder })).entries
+          : await window.terraDesktop!.files.list(selectedAccount.id, folder);
+        setEntries(items); setFileNotice('');
+      }
       catch (error) { setFileNotice(error instanceof Error ? error.message : 'Could not refresh files.'); }
       finally { setFilesBusy(false); }
     }
   };
   const recordAction = (text: string) => setRecentActions((actions) => [{ id: Date.now(), text, at: new Date().toISOString() }, ...actions].slice(0, 40));
   const runFileAction = async (action: () => Promise<void>, label: string) => {
-    if (!window.terraDesktop || !selectedAccount?.mounted) return setFileNotice('Mount an account before changing its files.');
+    if ((!window.terraDesktop && !isAndroidNative) || !selectedAccount?.mounted) return setFileNotice('Connect and enable an account before changing its files.');
     setFileNotice('');
     try { await action(); recordAction(label); await refreshFilesNow(); }
     catch (error) { setFileNotice(error instanceof Error ? error.message : 'The file operation did not complete.'); }
   };
   const uploadFiles = async () => {
+    if (isAndroidNative) { setFileNotice('On Android, use Android Files to upload into a TerraDrive location. Select the TerraDrive account, then copy files from your device.'); await openAndroidFiles(); return; }
     if (!window.terraDesktop || !selectedAccount?.mounted) return setFileNotice('Mount an account before uploading.');
     try {
       const result = await window.terraDesktop.files.upload(selectedAccount.id, folder);
@@ -198,14 +206,18 @@ function App() {
     } catch (error) { setFileNotice(error instanceof Error ? error.message : 'Upload failed.'); }
   };
   const createFolder = async () => {
-    if (!window.terraDesktop || !selectedAccount?.mounted) return setFileNotice('Mount an account before creating folders.');
+    if ((!window.terraDesktop && !isAndroidNative) || !selectedAccount?.mounted) return setFileNotice('Enable an account before creating folders.');
     const name = window.prompt('New folder name');
     if (!name) return;
-    await runFileAction(async () => { await window.terraDesktop!.files.createFolder(selectedAccount.id, folder, name); }, `Created folder ${name}`);
+    await runFileAction(async () => {
+      if (isAndroidNative) await androidDrive.createFolder({ accountId: selectedAccount!.id, parentPath: folder, name });
+      else await window.terraDesktop!.files.createFolder(selectedAccount!.id, folder, name);
+    }, `Created folder ${name}`);
   };
   const openFile = async (entry: TerraDesktopFile) => {
     if (!selectedAccount) return;
     if (entry.kind === 'folder') { setFolder(entry.path); setQuery(''); return; }
+    if (isAndroidNative) { setFileNotice('To open or download this file on Android, use Browse in Android Files and select the TerraDrive location.'); await openAndroidFiles(); return; }
     if (!window.terraDesktop) return;
     try {
       const result = await window.terraDesktop.files.download(selectedAccount.id, entry.path);
@@ -214,22 +226,34 @@ function App() {
   };
   const renameFile = async (entry: TerraDesktopFile) => {
     const name = window.prompt('Rename to', entry.name);
-    if (!name || name === entry.name || !window.terraDesktop || !selectedAccount) return;
-    await runFileAction(async () => { await window.terraDesktop!.files.rename(selectedAccount.id, entry.path, name); }, `Renamed ${entry.name} to ${name}`);
+    if (!name || name === entry.name || (!window.terraDesktop && !isAndroidNative) || !selectedAccount) return;
+    await runFileAction(async () => {
+      if (isAndroidNative) await androidDrive.renameFile({ accountId: selectedAccount!.id, path: entry.path, name });
+      else await window.terraDesktop!.files.rename(selectedAccount!.id, entry.path, name);
+    }, `Renamed ${entry.name} to ${name}`);
   };
   const moveFile = async (entry: TerraDesktopFile) => {
     const destination = window.prompt('Move to folder path (leave empty for drive root)', '');
-    if (destination == null || !window.terraDesktop || !selectedAccount) return;
-    await runFileAction(async () => { await window.terraDesktop!.files.move(selectedAccount.id, entry.path, destination); }, `Moved ${entry.name}`);
+    if (destination == null || (!window.terraDesktop && !isAndroidNative) || !selectedAccount) return;
+    await runFileAction(async () => {
+      if (isAndroidNative) await androidDrive.moveFile({ accountId: selectedAccount!.id, path: entry.path, destinationFolder: destination });
+      else await window.terraDesktop!.files.move(selectedAccount!.id, entry.path, destination);
+    }, `Moved ${entry.name}`);
   };
   const deleteFile = async (entry: TerraDesktopFile) => {
-    if (!window.confirm(`Delete “${entry.name}” from TeraBox? This cannot be undone.`) || !window.terraDesktop || !selectedAccount) return;
-    await runFileAction(async () => { await window.terraDesktop!.files.remove(selectedAccount.id, entry.path); }, `Deleted ${entry.name}`);
+    if (!window.confirm(`Delete “${entry.name}” from TeraBox? This cannot be undone.`) || (!window.terraDesktop && !isAndroidNative) || !selectedAccount) return;
+    await runFileAction(async () => {
+      if (isAndroidNative) await androidDrive.deleteFile({ accountId: selectedAccount!.id, path: entry.path });
+      else await window.terraDesktop!.files.remove(selectedAccount!.id, entry.path);
+    }, `Deleted ${entry.name}`);
   };
   const copyFile = async (entry: TerraDesktopFile) => {
     const destination = window.prompt('Copy to folder path (leave empty for drive root)', folder);
-    if (destination == null || !window.terraDesktop || !selectedAccount) return;
-    await runFileAction(async () => { await window.terraDesktop!.files.copy(selectedAccount.id, entry.path, destination); }, `Copied ${entry.name}`);
+    if (destination == null || (!window.terraDesktop && !isAndroidNative) || !selectedAccount) return;
+    await runFileAction(async () => {
+      if (isAndroidNative) await androidDrive.copyFile({ accountId: selectedAccount!.id, path: entry.path, destinationFolder: destination });
+      else await window.terraDesktop!.files.copy(selectedAccount!.id, entry.path, destination);
+    }, `Copied ${entry.name}`);
   };
 
   useEffect(() => {
