@@ -496,3 +496,26 @@ h1 span { color: #a8baad; font-weight: 400; }
 .file-row:focus-within { background:#1d2a21; }
 button:focus-visible,input:focus-visible,select:focus-visible { outline:2px solid var(--green); outline-offset:3px; }
 @media (prefers-reduced-motion: reduce) { *,*::before,*::after { scroll-behavior:auto !important; transition-duration:.01ms !important; animation-duration:.01ms !important; } }
+
+.sort-control { display:inline-flex; align-items:center; gap:7px; height:38px; padding:0 10px; border:1px solid #303b35; border-radius:8px; color:#8f9e93; background:#19211d; font-size:10px; }
+.sort-control select { min-width:88px !important; height:30px !important; padding:0 20px 0 4px !important; border:0 !important; background:transparent !important; color:#dfe8e0 !important; font-size:10px !important; }
+.view-toggle { width:38px; height:38px; display:grid; place-items:center; border:1px solid #303b35; border-radius:8px; color:#aab8ad; background:#19211d; cursor:pointer; }
+.view-toggle.active { border-color:#59784f; color:#c5efa9; background:#26372a; }
+.file-table.grid-view { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:9px; padding:10px; background:transparent; border:0; box-shadow:none; }
+.file-table.grid-view .file-table-head { display:none; }
+.file-table.grid-view .file-row { min-height:112px; display:flex; align-items:flex-start; flex-direction:column; justify-content:center; gap:8px; padding:14px; border:1px solid #2b382f; border-radius:11px; background:#171f1b; }
+.file-table.grid-view .file-name { width:100%; font-size:11px; }
+.file-table.grid-view .file-location { display:none; }
+.file-table.grid-view .file-modified { display:block; font-size:9px; }
+.file-table.grid-view .file-size { align-self:flex-start; text-align:left; font-size:9px; }
+.file-table.grid-view .file-actions { position:absolute; top:9px; right:9px; }
+.file-table.grid-view .file-row { position:relative; padding-right:42px; }
+@media (max-width:780px) {
+ .android-native .sort-control { height:42px; flex:1; justify-content:space-between; }
+ .android-native .sort-control select { min-width:0 !important; }
+ .android-native .view-toggle { height:42px; width:42px; }
+ .android-native .file-table.grid-view { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; padding:9px 0; }
+ .android-native .file-table.grid-view .file-row { min-height:116px; padding:12px; }
+ .android-native .file-table.grid-view .file-name { align-items:flex-start; white-space:normal; }
+ .android-native .file-table.grid-view .file-name span:last-child { overflow-wrap:anywhere; white-space:normal; }
+}
