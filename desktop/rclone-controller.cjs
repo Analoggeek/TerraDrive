@@ -1,4 +1,4 @@
-const { spawn, execFile } = require('node:child_process');
+const { spawn, execFile, execFileSync } = require('node:child_process');
 const { promisify } = require('node:util');
 const execFileAsync = promisify(execFile);
 const { randomUUID } = require('node:crypto');
@@ -392,7 +392,34 @@ class RcloneController {
         .some((candidate) => fsSync.existsSync(candidate));
       return filesystemBundle && Boolean(this.macFuseLibraryPath());
     }
-    if (this.platform === 'win32') return fsSync.existsSync('C:\\Program Files (x86)\\WinFsp\\bin\\winfsp-x64.dll') || fsSync.existsSync('C:\\Program Files\\WinFsp\\bin\\winfsp-x64.dll');
+    if (this.platform === 'win32') {
+      // WinFsp supports custom installation paths; fixed Program Files checks
+      // incorrectly mark those installations as missing.
+      const candidates = [
+        process.env.WINFSP_INSTALL_DIR,
+        'C:\\Program Files (x86)\\WinFsp',
+        'C:\\Program Files\\WinFsp',
+      ].filter(Boolean);
+      let installDir = '';
+      const registryKeys = [
+        'HKLM\\SOFTWARE\\WOW6432Node\\WinFsp\\Install',
+        'HKLM\\SOFTWARE\\WinFsp\\Install',
+      ];
+      for (const key of registryKeys) {
+        try {
+          const registry = execFileSync('reg.exe', ['query', key, '/v', 'InstallDir'], {
+            encoding: 'utf8', windowsHide: true, timeout: 5000,
+          });
+          installDir = registry.match(/InstallDir\\s+REG_SZ\\s+(.+)/i)?.[1]?.trim() || '';
+          if (installDir) break;
+        } catch { /* Check the next registry view and then common paths. */ }
+      }
+      if (installDir) candidates.unshift(installDir);
+      return candidates.some((directory) => [
+        path.join(directory, 'bin', 'winfsp-x64.dll'),
+        path.join(directory, 'bin', 'winfsp-x64.sys'),
+      ].some((candidate) => fsSync.existsSync(candidate)));
+    }
     try { fsSync.accessSync('/dev/fuse', fsSync.constants.R_OK | fsSync.constants.W_OK); return true; } catch { return false; }
   }
 

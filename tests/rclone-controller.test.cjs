@@ -645,3 +645,21 @@ test('adds verified web-session accounts without inventing an email and rejects 
   assert.equal(second.account.id, 'acct-two');
   assert.equal(records.length, 2);
 });
+
+
+test('detects WinFsp through registry/custom install path when default Program Files paths are absent', () => {
+  const fsSync = require('node:fs');
+  const childProcess = require('node:child_process');
+  const originalExists = fsSync.existsSync;
+  const originalMethod = childProcess.execFileSync;
+  const { RcloneController } = require('../desktop/rclone-controller.cjs');
+  const controller = new RcloneController({ store: {}, resourcesPath: '', appPath: '', platform: 'win32' });
+  try {
+    fsSync.existsSync = (candidate) => candidate === 'D:\\Apps\\WinFsp\\bin\\winfsp-x64.dll';
+    childProcess.execFileSync = () => '    InstallDir    REG_SZ    D:\\Apps\\WinFsp\\n';
+    assert.equal(controller.mountDriverStatus(), true);
+  } finally {
+    fsSync.existsSync = originalExists;
+    childProcess.execFileSync = originalMethod;
+  }
+});

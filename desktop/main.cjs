@@ -8,7 +8,7 @@ const path = require('node:path');
 const { AccountStore } = require('./account-store.cjs');
 const { MountedFiles } = require('./file-service.cjs');
 const { RcloneController } = require('./rclone-controller.cjs');
-const { LOGIN_URL, isApprovedTeraboxUrl, isUsableNdusCookie } = require('./terabox-auth.cjs');
+const { LOGIN_URL, isApprovedTeraboxUrl, isUsableNdusCookie, getApprovedNdusCookie } = require('./terabox-auth.cjs');
 
 const devUrl = process.env.VITE_DEV_SERVER_URL;
 let driveController;
@@ -343,11 +343,20 @@ async function linkTeraboxWithWebSession() {
       validating = true;
       void (async () => {
         try {
+          // Cookie-change events can fire more than once while the provider
+          // rotates session cookies. Re-read the active jar and validate the
+          // current approved NDUS cookie, not a stale event payload.
+          const cookies = await authSession.cookies.get({ name: 'ndus', url: LOGIN_URL });
+          const approvedCookie = getApprovedNdusCookie(cookies);
+          if (!approvedCookie) {
+            validating = false;
+            return;
+          }
           const result = await driveController.addAccount({
             accountId,
             authenticationType: 'terabox-web-session-cookie',
             displayName: 'TeraBox account',
-            sessionCookie: cookie.value,
+            sessionCookie: approvedCookie.value,
           });
           if (process.platform === 'darwin' && result.account.mounted) {
             const finderError = await shell.openPath(result.account.mountPath);
@@ -362,8 +371,8 @@ async function linkTeraboxWithWebSession() {
               title: 'TeraBox authentication was not validated',
               message: error instanceof Error && /already connected/i.test(error.message)
                 ? 'This TeraBox account is already connected.'
-                : 'Authentication method is not compatible. Please try QR login or an officially supported authorization method.',
-              detail: 'No account was saved. TerraDrive only marks an account connected after the existing TeraBox provider validates the credential.',
+                : 'TeraBox did not accept this browser session. Sign in again or use a supported authorization method.',
+              detail: 'No account is marked connected unless the existing TeraBox provider validates the credential. The session remains local and is stored encrypted only after validation.',
               buttons: ['OK'],
               noLink: true,
             });

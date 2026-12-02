@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { COOKIE_NAME, LOGIN_URL, isApprovedTeraboxUrl, isUsableNdusCookie } = require('../desktop/terabox-auth.cjs');
+const { COOKIE_NAME, LOGIN_URL, isApprovedTeraboxUrl, isUsableNdusCookie, getApprovedNdusCookie } = require('../desktop/terabox-auth.cjs');
 
 test('restricts the embedded sign-in window to HTTPS TeraBox hosts', () => {
   assert.equal(isApprovedTeraboxUrl(LOGIN_URL), true);
@@ -21,4 +21,17 @@ test('accepts only the secure NDUS cookie from the isolated TeraBox domain', () 
   assert.equal(isUsableNdusCookie({ name: 'ndus', value: 'token', domain: 'attacker-terabox.com', secure: true }), false);
   assert.equal(isUsableNdusCookie({ name: 'ndus', value: 'token', domain: '.terabox.com', secure: false }), false);
   assert.equal(isUsableNdusCookie({ name: 'ndus', value: '', domain: '.terabox.com', secure: true }), false);
+});
+
+
+test('selects only a secure NDUS cookie from the current isolated cookie jar', () => {
+  const cookies = [
+    { name: 'sid', value: 'unrelated', domain: '.terabox.com', secure: true },
+    { name: 'ndus', value: 'insecure', domain: '.terabox.com', secure: false },
+    { name: 'ndus', value: 'current-valid-session', domain: '.terabox.com', secure: true },
+    { name: 'ndus', value: 'attacker', domain: '.evil.example', secure: true },
+  ];
+  assert.equal(getApprovedNdusCookie(cookies)?.value, 'current-valid-session');
+  assert.equal(getApprovedNdusCookie([]), null);
+  assert.equal(getApprovedNdusCookie(null), null);
 });
