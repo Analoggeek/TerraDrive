@@ -1,4 +1,4 @@
-const { spawn, execFile } = require('node:child_process');
+const { spawn, execFile, execFileSync } = require('node:child_process');
 const { promisify } = require('node:util');
 const execFileAsync = promisify(execFile);
 const { randomUUID } = require('node:crypto');
@@ -21,6 +21,47 @@ function isMacFuseDeviceBusy(value) {
 
 function delay(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+function winFspInstallDirectories({ env = process.env, registryQuery = execFileSync } = {}) {
+  const directories = [
+    env.WINFSP_INSTALL_DIR,
+    env['ProgramFiles(x86)'] ? path.win32.join(env['ProgramFiles(x86)'], 'WinFsp') : '',
+    env.ProgramFiles ? path.win32.join(env.ProgramFiles, 'WinFsp') : '',
+    'C:\\Program Files (x86)\\WinFsp',
+    'C:\\Program Files\\WinFsp',
+  ].filter(Boolean);
+
+  for (const key of [
+    'HKLM\\SOFTWARE\\WOW6432Node\\WinFsp\\Install',
+    'HKLM\\SOFTWARE\\WinFsp\\Install',
+  ]) {
+    try {
+      const output = registryQuery('reg.exe', ['query', key, '/v', 'InstallDir'], {
+        encoding: 'utf8', windowsHide: true, timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      const match = String(output).match(/^\s*InstallDir\s+REG_(?:EXPAND_)?SZ\s+(.+?)\s*$/im);
+      if (!match) continue;
+      const installDir = match[1].replace(/%([^%]+)%/g, (variable, name) => env[name] ?? variable).trim();
+      if (installDir) {
+        directories.unshift(installDir);
+        break;
+      }
+    } catch {
+      // Registry discovery is best-effort; the environment and standard paths remain usable.
+    }
+  }
+  return [...new Set(directories.map((directory) => directory.replace(/[\\/]+$/, '')))];
+}
+
+function isWinFspInstalled({ env = process.env, registryQuery = execFileSync, fileExists = fsSync.existsSync } = {}) {
+  for (const directory of winFspInstallDirectories({ env, registryQuery })) {
+    const binDirectory = path.win32.basename(directory).toLowerCase() === 'bin'
+      ? directory
+      : path.win32.join(directory, 'bin');
+    if (fileExists(path.win32.join(binDirectory, 'winfsp-x64.dll'))) return true;
+  }
+  return false;
 }
 
 function decodeMountPath(value) {
@@ -392,7 +433,7 @@ class RcloneController {
         .some((candidate) => fsSync.existsSync(candidate));
       return filesystemBundle && Boolean(this.macFuseLibraryPath());
     }
-    if (this.platform === 'win32') return fsSync.existsSync('C:\\Program Files (x86)\\WinFsp\\bin\\winfsp-x64.dll') || fsSync.existsSync('C:\\Program Files\\WinFsp\\bin\\winfsp-x64.dll');
+    if (this.platform === 'win32') return isWinFspInstalled();
     try { fsSync.accessSync('/dev/fuse', fsSync.constants.R_OK | fsSync.constants.W_OK); return true; } catch { return false; }
   }
 
@@ -817,4 +858,4 @@ class RcloneController {
   }
 }
 
-module.exports = { RcloneController, normalizeSession, parseQuota, parseMountRecords, parseMountedPaths, inspectMountedPath };
+module.exports = { RcloneController, normalizeSession, parseQuota, parseMountRecords, parseMountedPaths, inspectMountedPath, winFspInstallDirectories, isWinFspInstalled };

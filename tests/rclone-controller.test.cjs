@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { normalizeSession, parseQuota, parseMountRecords, parseMountedPaths } = require('../desktop/rclone-controller.cjs');
+const { normalizeSession, parseQuota, parseMountRecords, parseMountedPaths, winFspInstallDirectories, isWinFspInstalled } = require('../desktop/rclone-controller.cjs');
 
 test('allocates the highest available Windows drive letters without replacing assigned letters', () => {
   const { RcloneController } = require('../desktop/rclone-controller.cjs');
@@ -8,6 +8,40 @@ test('allocates the highest available Windows drive letters without replacing as
   assert.equal(controller.defaultMountPath('', 'first', []), 'Z:');
   assert.equal(controller.defaultMountPath('', 'second', [{ mountPath: 'Z:' }]), 'Y:');
   assert.equal(controller.defaultMountPath('', 'third', [{ mountPath: 'Z:' }, { mountPath: 'Y:' }]), 'X:');
+});
+
+test('detects WinFsp in a custom install directory and registry-provided directory', () => {
+  const customDll = 'D:\\Apps\\WinFsp\\bin\\winfsp-x64.dll';
+  const customQuery = () => { throw new Error('registry unavailable'); };
+  assert.equal(isWinFspInstalled({
+    env: { WINFSP_INSTALL_DIR: 'D:\\Apps\\WinFsp' },
+    registryQuery: customQuery,
+    fileExists: (candidate) => candidate === customDll,
+  }), true);
+
+  let queried = 0;
+  const registryInstall = 'E:\\Tools\\WinFsp';
+  assert.equal(isWinFspInstalled({
+    env: {},
+    registryQuery: () => {
+      queried += 1;
+      return `    InstallDir    REG_SZ    E:\\Tools\\WinFsp${String.fromCharCode(13, 10)}`;
+    },
+    fileExists: (candidate) => candidate === `${registryInstall}\\bin\\winfsp-x64.dll`,
+  }), true);
+  assert.equal(queried, 1);
+});
+
+test('expands WinFsp registry environment paths and handles missing drivers safely', () => {
+  const directories = winFspInstallDirectories({
+    env: { 'ProgramFiles(x86)': 'C:\\Program Files (x86)' },
+    registryQuery: (_exe, args) => {
+      if (args[1].includes('WOW6432Node')) return `InstallDir REG_EXPAND_SZ %ProgramFiles(x86)%\\WinFsp${String.fromCharCode(13, 10)}`;
+      throw new Error('not found');
+    },
+  });
+  assert.equal(directories[0], 'C:\\Program Files (x86)\\WinFsp');
+  assert.equal(isWinFspInstalled({ env: {}, registryQuery: () => { throw new Error('not found'); }, fileExists: () => false }), false);
 });
 
 test('accepts an NDUS value or extracts it from a browser cookie string', () => {
