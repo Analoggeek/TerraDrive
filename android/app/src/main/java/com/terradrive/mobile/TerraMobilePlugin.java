@@ -157,6 +157,134 @@ public final class TerraMobilePlugin extends Plugin {
         }, "terradrive-account-verify").start();
     }
 
+    @PluginMethod public void listFiles(PluginCall call) {
+        String accountId = call.getString("accountId", "");
+        String folder = call.getString("path", "");
+        new Thread(() -> {
+            try {
+                String safePath = safeCloudPath(folder);
+                JSONArray entries = rclone.list(accountId, safePath);
+                JSONArray result = new JSONArray();
+                for (int i = 0; i < entries.length(); i++) {
+                    JSONObject entry = entries.getJSONObject(i);
+                    String name = entry.optString("Name", "");
+                    if (name.isEmpty() || name.contains("/") || name.equals(".") || name.equals("..")) continue;
+                    boolean directory = entry.optBoolean("IsDir");
+                    JSONObject item = new JSONObject();
+                    item.put("name", name);
+                    item.put("path", safePath.isEmpty() ? name : safePath + "/" + name);
+                    item.put("kind", directory ? "folder" : "file");
+                    item.put("sizeBytes", directory ? 0L : Math.max(0L, entry.optLong("Size", 0L)));
+                    item.put("modifiedAt", entry.optString("ModTime", ""));
+                    result.put(item);
+                }
+                JSObject response = new JSObject();
+                response.put("entries", result);
+                call.resolve(response);
+            } catch (Exception exception) { call.reject("Could not list this TeraBox folder. Check your connection and session."); }
+        }, "terradrive-list-files").start();
+    }
+
+    @PluginMethod public void createFolder(PluginCall call) {
+        String accountId = call.getString("accountId", "");
+        String parent = call.getString("parentPath", "");
+        String name = safeCloudName(call.getString("name", ""));
+        runFileCommand(call, accountId, () -> rclone.run(accountId, "mkdir", rclone.remotePath(accountId, joinCloudPath(parent, name))));
+    }
+
+    @PluginMethod public void renameFile(PluginCall call) {
+        String accountId = call.getString("accountId", "");
+        String source = safeCloudPath(call.getString("path", ""));
+        String name = safeCloudName(call.getString("name", ""));
+        if (source.isEmpty()) { call.reject("Cannot rename an account root."); return; }
+        String parent = source.contains("/") ? source.substring(0, source.lastIndexOf('/')) : "";
+        String destination = joinCloudPath(parent, name);
+        runFileCommand(call, accountId, () -> rclone.run(accountId, "moveto", rclone.remotePath(accountId, source), rclone.remotePath(accountId, destination)));
+    }
+
+    @PluginMethod public void moveFile(PluginCall call) {
+        String accountId = call.getString("accountId", "");
+        String source = safeCloudPath(call.getString("path", ""));
+        String destinationFolder = safeCloudPath(call.getString("destinationFolder", ""));
+        if (source.isEmpty()) { call.reject("Cannot move an account root."); return; }
+        String name = source.substring(source.lastIndexOf('/') + 1);
+        String destination = joinCloudPath(destinationFolder, name);
+        if (destination.equals(source) || destination.startsWith(source + "/")) { call.reject("A folder cannot be moved inside itself."); return; }
+        runFileCommand(call, accountId, () -> rclone.run(accountId, "moveto", rclone.remotePath(accountId, source), rclone.remotePath(accountId, destination)));
+    }
+
+    @PluginMethod public void copyFile(PluginCall call) {
+        String accountId = call.getString("accountId", "");
+        String source = safeCloudPath(call.getString("path", ""));
+        String destinationFolder = safeCloudPath(call.getString("destinationFolder", ""));
+        if (source.isEmpty()) { call.reject("Cannot copy an account root."); return; }
+        String name = source.substring(source.lastIndexOf('/') + 1);
+        String destination = joinCloudPath(destinationFolder, name);
+        if (destination.equals(source) || destination.startsWith(source + "/")) { call.reject("A folder cannot be copied inside itself."); return; }
+        new Thread(() -> {
+            try {
+                JSONObject entry = findAndroidEntry(accountId, source);
+                String operation = entry.optBoolean("IsDir") ? "copy" : "copyto";
+                rclone.run(accountId, operation, rclone.remotePath(accountId, source), rclone.remotePath(accountId, destination));
+                call.resolve();
+            } catch (Exception exception) { call.reject("Could not copy this TeraBox item."); }
+        }, "terradrive-copy-file").start();
+    }
+
+    @PluginMethod public void deleteFile(PluginCall call) {
+        String accountId = call.getString("accountId", "");
+        String source = safeCloudPath(call.getString("path", ""));
+        if (source.isEmpty()) { call.reject("Cannot delete an account root."); return; }
+        new Thread(() -> {
+            try {
+                JSONObject entry = findAndroidEntry(accountId, source);
+                rclone.run(accountId, entry.optBoolean("IsDir") ? "purge" : "deletefile", rclone.remotePath(accountId, source));
+                call.resolve();
+            } catch (Exception exception) { call.reject("Could not delete this TeraBox item."); }
+        }, "terradrive-delete-file").start();
+    }
+
+    private interface AndroidFileCommand { String run() throws Exception; }
+
+    private void runFileCommand(PluginCall call, String accountId, AndroidFileCommand command) {
+        new Thread(() -> {
+            try { command.run(); call.resolve(); }
+            catch (Exception exception) { call.reject("The TeraBox file operation failed. Check the session and network."); }
+        }, "terradrive-file-command").start();
+    }
+
+    private JSONObject findAndroidEntry(String accountId, String path) throws Exception {
+        String parent = path.contains("/") ? path.substring(0, path.lastIndexOf('/')) : "";
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        JSONArray entries = rclone.list(accountId, parent);
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject entry = entries.getJSONObject(i);
+            if (name.equals(entry.optString("Name"))) return entry;
+        }
+        throw new IllegalArgumentException("Cloud item no longer exists.");
+    }
+
+    private static String safeCloudPath(String value) {
+        String path = value == null ? "" : value.replace('\\\\', '/').replaceAll("^/+|/+$", "");
+        if (path.indexOf('\\0') >= 0 || path.equals("..") || path.startsWith("../") || path.contains("/../") || path.endsWith("/..")) {
+            throw new IllegalArgumentException("Invalid cloud path.");
+        }
+        return path;
+    }
+
+    private static String safeCloudName(String value) {
+        String name = value == null ? "" : value.trim();
+        if (name.isEmpty() || name.equals(".") || name.equals("..") || name.contains("/") || name.contains("\\\\") || name.indexOf('\\0') >= 0) {
+            throw new IllegalArgumentException("Enter a valid file or folder name.");
+        }
+        return name;
+    }
+
+    private static String joinCloudPath(String parent, String name) {
+        String safeParent = safeCloudPath(parent);
+        return safeParent.isEmpty() ? name : safeParent + "/" + name;
+    }
+
     @PluginMethod public void removeAccount(PluginCall call) {
         String id = call.getString("accountId", "");
         try {
