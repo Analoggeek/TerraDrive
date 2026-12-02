@@ -8,6 +8,6 @@ The TerraDrive application is proprietary. The repository and installers also co
 
 ## Build-time and runtime dependencies
 
-JavaScript, Electron, Go, Android, and operating-system components are governed by their own licenses. Their use is subject to the terms shipped by their respective projects. Dependency lockfiles and upstream notices are retained where applicable.
+JavaScript, Electron, Go, and operating-system components are governed by their own licenses. Their use is subject to the terms shipped by their respective projects. Dependency lockfiles and upstream notices are retained where applicable.
 
 The TerraDrive proprietary license applies only to original TerraDrive materials. It does not override third-party licenses or grant rights to TeraBox services, trademarks, or APIs.

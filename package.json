@@ -3,39 +3,30 @@
   "version": "0.2.21",
   "private": true,
   "type": "module",
-  "description": "Unofficial desktop client for separate TeraBox sessions and virtual drives.",
+  "description": "Unofficial macOS desktop client for separate TeraBox sessions and Finder-mounted virtual drives.",
   "main": "desktop/main.cjs",
   "author": "TerraDrive contributors",
   "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc -b && vite build && node scripts/verify-desktop-bundle.mjs",
-    "build:android": "cross-env VITE_ANDROID_PREVIEW=true npm run build && npx cap sync android",
-    "build:native:android": "node scripts/build-rclone.mjs --android",
     "test": "node --test",
     "preview": "vite preview --host 0.0.0.0",
     "desktop": "electron .",
-    "desktop:dev": "concurrently -k \"npm:dev\" \"wait-on http://127.0.0.1:5173/app.html && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173/app.html electron .\"",
+    "desktop:dev": "concurrently -k \"npm:dev\" \"wait-on http://127.0.0.1:5173/app.html && VITE_DEV_SERVER_URL=http://127.0.0.1:5173/app.html electron .\"",
     "build:native": "node scripts/build-rclone.mjs",
-    "dist:win": "npm run build:native && npm run build && electron-builder --win nsis --x64 --publish never",
-    "dist:mac": "npm run build:native && npm run build && electron-builder --mac dmg --x64 --publish never && electron-builder --mac dmg --arm64 --publish never",
-    "dist:linux": "npm run build:native && npm run build && electron-builder --linux AppImage deb --publish never",
-    "dist": "npm run build:native && npm run build && electron-builder --publish never"
+    "dist:mac": "npm run build:native && npm run build && electron-builder --mac dmg --x64 --publish never && electron-builder --mac dmg --arm64 --publish never"
   },
   "dependencies": {
-    "@capacitor/android": "^8.6.3",
-    "@capacitor/core": "^8.6.3",
     "lucide-react": "^0.468.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.6.3",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.0.0",
     "concurrently": "^9.2.0",
-    "cross-env": "^10.1.0",
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
     "typescript": "^7.0.2",
@@ -45,7 +36,7 @@
   "build": {
     "appId": "com.terradrive.desktop",
     "productName": "TerraDrive",
-    "icon": "assets/icons/terradrive.png",
+    "icon": "assets/icons/terradrive.icns",
     "directories": {
       "output": "release"
     },
@@ -70,20 +61,6 @@
         "to": "licenses/TERABOX-BACKEND-LICENSE.txt"
       }
     ],
-    "win": {
-      "icon": "assets/icons/terradrive.ico",
-      "target": [
-        "nsis"
-      ],
-      "artifactName": "TerraDrive-Setup-${version}-${arch}.${ext}"
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "TerraDrive"
-    },
     "mac": {
       "icon": "assets/icons/terradrive.icns",
       "target": [
@@ -106,15 +83,6 @@
           "path": "/Applications"
         }
       ]
-    },
-    "linux": {
-      "target": [
-        "AppImage",
-        "deb"
-      ],
-      "category": "Utility",
-      "artifactName": "TerraDrive-${version}-${arch}.${ext}",
-      "maintainer": "TerraDrive contributors"
     }
   },
   "overrides": {

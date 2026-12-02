@@ -29,34 +29,11 @@ const defaultPreferences = { launchAtLogin: false, notifications: true, autoMoun
 const startInBackground = process.argv.includes('--background');
 
 async function applyLoginBehavior(enabled) {
-  if (process.platform !== 'linux') {
-    app.setLoginItemSettings({
-      openAtLogin: enabled,
-      args: enabled ? ['--background'] : [],
-      openAsHidden: enabled,
-    });
-    return;
-  }
-  const autostartDirectory = path.join(app.getPath('home'), '.config', 'autostart');
-  const autostartFile = path.join(autostartDirectory, 'terradrive.desktop');
-  if (!enabled) {
-    await fs.rm(autostartFile, { force: true });
-    return;
-  }
-  await fs.mkdir(autostartDirectory, { recursive: true, mode: 0o700 });
-  const executable = process.execPath.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%');
-  const entry = [
-    '[Desktop Entry]',
-    'Type=Application',
-    'Name=TerraDrive',
-    'Comment=Restore TerraDrive mounts in the signed-in user session',
-    `Exec="${executable}" --background`,
-    'Terminal=false',
-    'X-GNOME-Autostart-enabled=true',
-    '',
-  ].join('\n');
-  await fs.writeFile(autostartFile, entry, { mode: 0o600 });
-  await fs.chmod(autostartFile, 0o600);
+  app.setLoginItemSettings({
+    openAtLogin: enabled,
+    args: enabled ? ['--background'] : [],
+    openAsHidden: enabled,
+  });
 }
 
 async function readPreferences() {
@@ -76,7 +53,7 @@ async function writePreferences(value) {
   };
   await fs.mkdir(path.dirname(preferencesPath), { recursive: true });
   await fs.writeFile(preferencesPath, JSON.stringify(next, null, 2), { mode: 0o600 });
-  if (process.platform !== 'win32') await fs.chmod(preferencesPath, 0o600);
+  await fs.chmod(preferencesPath, 0o600);
   await applyLoginBehavior(next.launchAtLogin);
   if (driveController) {
     driveController.autoReconnect = next.autoReconnect;
@@ -128,7 +105,7 @@ function installTray() {
   const image = nativeImage.createFromPath(iconPath);
   if (image.isEmpty()) return;
   const trayImage = image.resize({ width: 20, height: 20 });
-  if (process.platform === 'darwin') trayImage.setTemplateImage(true);
+  trayImage.setTemplateImage(true);
   try {
     tray = new Tray(trayImage);
     tray.on('click', showMainWindow);
@@ -138,28 +115,27 @@ function installTray() {
 }
 
 function installMenu() {
-  const isMac = process.platform === 'darwin';
   const menu = Menu.buildFromTemplate([
-    ...(isMac ? [{ role: 'appMenu' }] : [{ label: 'TerraDrive', submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'quit' }] }]),
+    { role: 'appMenu' },
     { label: 'File', submenu: [
-      { label: 'Connect account…', accelerator: 'CmdOrCtrl+Shift+A', click: () => sendCommand('connect') },
-      { label: 'Upload files…', accelerator: 'CmdOrCtrl+U', click: () => sendCommand('upload') },
-      { label: 'New folder…', accelerator: 'CmdOrCtrl+Shift+N', click: () => sendCommand('new-folder') },
+      { label: 'Connect account…', accelerator: 'Command+Shift+A', click: () => sendCommand('connect') },
+      { label: 'Upload files…', accelerator: 'Command+U', click: () => sendCommand('upload') },
+      { label: 'New folder…', accelerator: 'Command+Shift+N', click: () => sendCommand('new-folder') },
       { type: 'separator' },
-      { label: 'Refresh files', accelerator: 'CmdOrCtrl+R', click: () => sendCommand('refresh') },
+      { label: 'Refresh files', accelerator: 'Command+R', click: () => sendCommand('refresh') },
     ] },
     { label: 'Navigate', submenu: [
-      { label: 'Overview', accelerator: 'CmdOrCtrl+1', click: () => sendCommand('page:overview') },
-      { label: 'My files', accelerator: 'CmdOrCtrl+2', click: () => sendCommand('page:files') },
-      { label: 'Transfers', accelerator: 'CmdOrCtrl+3', click: () => sendCommand('page:transfers') },
-      { label: 'Accounts & drives', accelerator: 'CmdOrCtrl+4', click: () => sendCommand('page:drives') },
-      { label: 'Preferences', accelerator: 'CmdOrCtrl+5', click: () => sendCommand('page:settings') },
+      { label: 'Overview', accelerator: 'Command+1', click: () => sendCommand('page:overview') },
+      { label: 'My files', accelerator: 'Command+2', click: () => sendCommand('page:files') },
+      { label: 'Transfers', accelerator: 'Command+3', click: () => sendCommand('page:transfers') },
+      { label: 'Accounts & drives', accelerator: 'Command+4', click: () => sendCommand('page:drives') },
+      { label: 'Preferences', accelerator: 'Command+5', click: () => sendCommand('page:settings') },
       { type: 'separator' },
-      { label: 'Search files', accelerator: 'CmdOrCtrl+K', click: () => sendCommand('search') },
+      { label: 'Search files', accelerator: 'Command+K', click: () => sendCommand('search') },
     ] },
     { role: 'windowMenu' },
     { label: 'Help', submenu: [
-      { label: 'Set up macFUSE…', visible: process.platform === 'darwin', click: () => shell.openExternal('https://macfuse.github.io/') },
+      { label: 'Set up macFUSE…', click: () => shell.openExternal('https://macfuse.github.io/') },
       { label: 'TerraDrive help', click: () => shell.openExternal('https://analoggeek.github.io/TerraDrive/') },
     ] },
   ]);
@@ -215,10 +191,9 @@ ipcMain.handle('updates:download', async (_event, inputUrl) => {
     throw new Error('Only official TerraDrive GitHub release downloads are allowed.');
   }
   const extension = path.extname(source.pathname).toLowerCase();
-  const allowedExtension = process.platform === 'win32' ? '.exe' : process.platform === 'darwin' ? '.dmg' : '.appimage';
-  if (extension !== allowedExtension) throw new Error('The update package does not match this operating system.');
+  if (extension !== '.dmg') throw new Error('Only macOS disk images can be installed by this build.');
   const filename = path.basename(decodeURIComponent(source.pathname));
-  if (!/^TerraDrive[-A-Za-z0-9.]+\.(exe|dmg|appimage)$/i.test(filename)) throw new Error('Unexpected update filename.');
+  if (!/^TerraDrive[-A-Za-z0-9.]+\.dmg$/i.test(filename)) throw new Error('Unexpected update filename.');
   updateDownloadBusy = true;
   const destinationDirectory = path.join(app.getPath('downloads'), 'TerraDrive Updates');
   const destination = path.join(destinationDirectory, filename);
@@ -237,7 +212,7 @@ ipcMain.handle('updates:download', async (_event, inputUrl) => {
       callback(null, chunk);
     } });
     await pipeline(Readable.fromWeb(response.body), progress, createWriteStream(destination, { flags: 'w', mode: 0o600 }));
-    await fs.chmod(destination, process.platform === 'linux' ? 0o700 : 0o600);
+    await fs.chmod(destination, 0o600);
     completedUpdatePath = destination;
     await fs.writeFile(path.join(app.getPath('userData'), 'completed-update.json'), JSON.stringify({ path: destination }), { mode: 0o600 });
     if (Notification.isSupported()) {
@@ -259,13 +234,12 @@ ipcMain.handle('updates:open', async () => {
 ipcMain.handle('app:info', () => ({
   version: app.getVersion(),
   arch: process.arch,
-  platform: process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : 'Linux',
-  mountDriver: process.platform === 'darwin' ? 'macFUSE' : process.platform === 'win32' ? 'WinFsp' : 'FUSE 3',
+  platform: 'macOS',
+  mountDriver: 'macFUSE',
   driverInstalled: driveController.mountDriverStatus(),
 }));
 ipcMain.handle('system:choose-mount-location', async (event) => {
   if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('This mount-location request is not authorized.');
-  if (process.platform === 'win32') throw new Error('Windows mounts use an available drive letter, not a folder location.');
   if (!mainWindow) throw new Error('The TerraDrive window is not available.');
   const result = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory', 'createDirectory'] });
   if (result.canceled || !result.filePaths[0]) return null;
@@ -274,10 +248,8 @@ ipcMain.handle('system:choose-mount-location', async (event) => {
   return next.defaultMountLocation;
 });
 ipcMain.handle('system:open-setup', (_event, driver) => {
-  const url = driver === 'macFUSE' ? 'https://macfuse.github.io/'
-    : driver === 'WinFsp' ? 'https://winfsp.dev/'
-      : 'https://github.com/libfuse/libfuse';
-  return shell.openExternal(url);
+  if (driver !== 'macFUSE') throw new Error('This macOS build only supports macFUSE setup.');
+  return shell.openExternal('https://macfuse.github.io/');
 });
 async function linkTeraboxWithWebSession() {
   if (!mainWindow || mainWindow.isDestroyed()) throw new Error('Open TerraDrive before linking an account.');
@@ -355,7 +327,7 @@ async function linkTeraboxWithWebSession() {
             displayName: 'TeraBox account',
             sessionCookie: cookie.value,
           });
-          if (process.platform === 'darwin' && result.account.mounted) {
+          if (result.account.mounted) {
             const finderError = await shell.openPath(result.account.mountPath);
             if (finderError) result.warning = [result.warning, `Drive mounted, but Finder could not open it automatically: ${finderError}.`].filter(Boolean).join(' ');
           }
@@ -401,13 +373,13 @@ ipcMain.handle('accounts:refresh-quota', async (_event, accountId) => driveContr
 ipcMain.handle('accounts:set-display-name', async (_event, accountId, displayName) => {
   try {
     const result = await driveController.setAccountDisplayName(accountId, displayName);
-    if (process.platform === 'darwin' && result.account.mounted) await shell.openPath(result.account.mountPath);
+    if (result.account.mounted) await shell.openPath(result.account.mountPath);
     return result;
   } finally { await setTrayMenu(); }
 });
 ipcMain.handle('accounts:add', async (_event, payload) => {
   const result = await driveController.addAccount({ email: payload?.email, sessionCookie: payload?.sessionCookie, displayName: payload?.displayName });
-  if (process.platform === 'darwin' && result.account.mounted) {
+  if (result.account.mounted) {
     const finderError = await shell.openPath(result.account.mountPath);
     if (finderError) result.warning = [result.warning, `Drive mounted, but Finder could not open it automatically: ${finderError}. Use Show in Finder in Accounts & drives.`].filter(Boolean).join(' ');
   }
@@ -416,7 +388,7 @@ ipcMain.handle('accounts:add', async (_event, payload) => {
 ipcMain.handle('accounts:mount', async (_event, accountId) => {
   try {
     const result = await driveController.mountAccount(accountId);
-    if (process.platform === 'darwin' && result.mounted) {
+    if (result.mounted) {
       const finderError = await shell.openPath(result.mountPath);
       if (finderError) return { ...result, finderWarning: `Drive mounted, but Finder could not open it automatically: ${finderError}. Use Show in Finder in Accounts & drives.` };
     }
@@ -465,14 +437,13 @@ ipcMain.handle('files:download', async (_event, accountId, relativePath) => {
 });
 
 if (hasSingleInstanceLock) app.whenReady().then(async () => {
-  app.setAppUserModelId('com.terradrive.desktop');
   const userData = app.getPath('userData');
   preferencesPath = path.join(userData, 'preferences.json');
   try {
     const marker = JSON.parse(await fs.readFile(path.join(userData, 'completed-update.json'), 'utf8'));
     const downloadsRoot = path.resolve(app.getPath('downloads'), 'TerraDrive Updates');
     const updatePath = typeof marker.path === 'string' ? path.resolve(marker.path) : '';
-    if (updatePath && path.dirname(updatePath) === downloadsRoot && /^TerraDrive[-A-Za-z0-9.]+\.(exe|dmg|appimage)$/i.test(path.basename(updatePath))) {
+    if (updatePath && path.dirname(updatePath) === downloadsRoot && /^TerraDrive[-A-Za-z0-9.]+\.dmg$/i.test(path.basename(updatePath))) {
       await fs.access(updatePath);
       completedUpdatePath = updatePath;
     }
@@ -498,5 +469,5 @@ app.on('before-quit', () => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin' && !tray) app.quit();
+  if (!tray) app.quit();
 });

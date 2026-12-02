@@ -1,10 +1,10 @@
-name: Build TerraDrive installers
+name: Build TerraDrive for macOS
 
 on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: Publish desktop installers as a GitHub release
+        description: Publish the macOS disk images as a GitHub release
         type: boolean
         default: false
       release_tag:
@@ -23,12 +23,8 @@ permissions:
 
 jobs:
   package:
-    name: Package on ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-15-intel, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
+    name: Build macOS disk images
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -39,39 +35,23 @@ jobs:
         with:
           go-version: '1.25.x'
           cache: false
-      - name: Install Linux packaging prerequisites
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libfuse2t64
       - run: npm ci
-      - name: Build TeraBox-enabled rclone helper
+      - name: Build Intel and Apple silicon TeraBox helpers
         shell: bash
         run: |
           set -o pipefail
           npm run build:native 2>&1 | tee native-build.log
-      - name: Build Windows installer
-        if: runner.os == 'Windows'
+      - name: Build production web app
         shell: bash
         run: |
           set -o pipefail
           npm run build 2>&1 | tee package-build.log
-          npx electron-builder --win nsis --x64 --publish never 2>&1 | tee -a package-build.log
-      - name: Build macOS disk image
-        if: runner.os == 'macOS'
+      - name: Package Intel and Apple silicon DMGs
         shell: bash
         run: |
           set -o pipefail
-          npm run build 2>&1 | tee package-build.log
           npx electron-builder --mac dmg --x64 --publish never 2>&1 | tee -a package-build.log
           npx electron-builder --mac dmg --arm64 --publish never 2>&1 | tee -a package-build.log
-      - name: Build Linux packages
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -o pipefail
-          npm run build 2>&1 | tee package-build.log
-          npx electron-builder --linux AppImage deb --publish never 2>&1 | tee -a package-build.log
       - name: Surface build logs in annotations on failure
         if: failure()
         shell: bash
@@ -86,113 +66,18 @@ jobs:
               echo '```' >> "$GITHUB_STEP_SUMMARY"
             fi
           done
-      - name: Upload build logs on failure
-        if: failure()
+      - name: Upload macOS installers
         uses: actions/upload-artifact@v7
         with:
-          name: terradrive-build-logs-${{ runner.os }}
-          path: '*-build.log'
-          if-no-files-found: warn
-          retention-days: 7
-      - uses: actions/upload-artifact@v7
-        with:
-          name: terradrive-${{ runner.os }}
-          path: |
-            release/*.exe
-            release/*.dmg
-            release/*.AppImage
-            release/*.deb
-          if-no-files-found: error
-          retention-days: 30
-
-  android:
-    name: Build Android APK
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: actions/setup-go@v7
-        with:
-          go-version: '1.25.x'
-          cache: false
-      - uses: android-actions/setup-android@v4
-      - name: Install Android SDK platform
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
-      - run: npm ci
-      - name: Build Android TeraBox helper
-        shell: bash
-        run: |
-          set -o pipefail
-          npm run build:native:android 2>&1 | tee android-native-build.log
-      - name: Surface Android helper build logs on failure
-        if: failure()
-        shell: bash
-        run: |
-          if [ -f android-native-build.log ]; then
-            excerpt=$(tail -n 30 android-native-build.log | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{ printf "%s%%0A", $0 }')
-            echo "::error title=Android helper build output::${excerpt}"
-            echo "### Android helper build output (last 160 lines)" >> "$GITHUB_STEP_SUMMARY"
-            echo '```text' >> "$GITHUB_STEP_SUMMARY"
-            tail -n 160 android-native-build.log >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - run: npm run build:android
-      - name: Assemble installable Android APK
-        shell: bash
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          cd android
-          chmod +x gradlew
-          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
-            if [[ -z "${ANDROID_KEY_ALIAS:-}" || -z "${ANDROID_KEYSTORE_PASSWORD:-}" || -z "${ANDROID_KEY_PASSWORD:-}" ]]; then
-              echo "Android signing secrets are incomplete; provide alias and both passwords along with the keystore."
-              exit 1
-            fi
-            export TERRADRIVE_KEYSTORE_PATH="$RUNNER_TEMP/terradrive-upload-key.jks"
-            export TERRADRIVE_KEY_ALIAS="$ANDROID_KEY_ALIAS"
-            export TERRADRIVE_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
-            export TERRADRIVE_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$TERRADRIVE_KEYSTORE_PATH"
-            trap 'rm -f "$TERRADRIVE_KEYSTORE_PATH"' EXIT
-          fi
-          ./gradlew assembleRelease 2>&1 | tee ../android-gradle-build.log
-          mkdir -p ../release
-          cp app/build/outputs/apk/release/app-release.apk ../release/TerraDrive-Android-0.2.21.apk
-      - name: Surface Android package logs on failure
-        if: failure()
-        shell: bash
-        run: |
-          if [ -f android-gradle-build.log ]; then
-            excerpt=$(tail -n 30 android-gradle-build.log | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{ printf "%s%%0A", $0 }')
-            echo "::error title=Android package build output::${excerpt}"
-            echo "### Android package build output (last 160 lines)" >> "$GITHUB_STEP_SUMMARY"
-            echo '```text' >> "$GITHUB_STEP_SUMMARY"
-            tail -n 160 android-gradle-build.log >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - uses: actions/upload-artifact@v7
-        with:
-          name: terradrive-Android-APK
-          path: release/TerraDrive-Android-0.2.21.apk
+          name: terradrive-macOS
+          path: release/*.dmg
           if-no-files-found: error
           retention-days: 30
 
   release:
-    name: Publish desktop release
+    name: Publish macOS release
     if: github.event_name == 'workflow_dispatch' && inputs.publish_release
-    needs: [package, android]
+    needs: package
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -200,19 +85,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: terradrive-Windows
-          path: release-assets
-      - uses: actions/download-artifact@v8
-        with:
           name: terradrive-macOS
-          path: release-assets
-      - uses: actions/download-artifact@v8
-        with:
-          name: terradrive-Linux
-          path: release-assets
-      - uses: actions/download-artifact@v8
-        with:
-          name: terradrive-Android-APK
           path: release-assets
       - name: Publish installers to GitHub Releases
         env:
@@ -221,22 +94,19 @@ jobs:
         run: |
           set -euo pipefail
           {
-            echo "Publishing desktop release ${RELEASE_TAG} from ${GITHUB_SHA}"
-            find release-assets -maxdepth 1 -type f -printf '%p (%s bytes)\n' | sort
+            echo "Publishing macOS installers for ${RELEASE_TAG} from ${GITHUB_SHA}"
+            find release-assets -maxdepth 1 -type f -name '*.dmg' -printf '%p (%s bytes)\n' | sort
             if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               echo "Release tag must be a semantic version such as v0.1.0" >&2
               exit 1
             fi
-            assets=()
-            for asset in release-assets/*.exe release-assets/*.dmg release-assets/*.AppImage release-assets/*.deb release-assets/*.apk; do
-              [[ -f "$asset" ]] && assets+=("$asset")
-            done
-            if (( ${#assets[@]} == 0 )); then
-              echo "No installer files were downloaded from the package jobs." >&2
+            assets=(release-assets/*.dmg)
+            if (( ${#assets[@]} == 0 )) || [[ ! -f "${assets[0]}" ]]; then
+              echo "No macOS disk images were downloaded from the package job." >&2
               exit 1
             fi
             if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-              echo "Release already exists; replacing its assets with installable packages only."
+              echo "Release already exists; replacing its assets with macOS disk images only."
             else
               gh release create "$RELEASE_TAG" \
                 --target "$GITHUB_SHA" \

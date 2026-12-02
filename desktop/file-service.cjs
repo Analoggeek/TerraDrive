@@ -16,17 +16,16 @@ function cleanRelativePath(value) {
 function cleanName(value) {
   if (typeof value !== 'string') throw new Error('Enter a file or folder name.');
   const name = value.trim();
-  if (!name || name === '.' || name === '..' || /[\\/\0]/.test(name) || (process.platform === 'win32' && /[<>:"|?*]/.test(name))) {
+  if (!name || name === '.' || name === '..' || /[\\/\0]/.test(name)) {
     throw new Error('That file or folder name is not allowed.');
   }
   return name;
 }
 
 class MountedFiles {
-  constructor({ store, isMounted, platform = process.platform, maxUploadBytes = MAX_UPLOAD_BYTES }) {
+  constructor({ store, isMounted, maxUploadBytes = MAX_UPLOAD_BYTES }) {
     this.store = store;
     this.isMounted = isMounted;
-    this.platform = platform;
     this.maxUploadBytes = maxUploadBytes;
   }
 
