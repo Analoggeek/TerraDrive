@@ -1,6 +1,15 @@
 package com.terradrive.mobile;
 
 import android.content.Intent;
+import android.net.Uri;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
+import com.getcapacitor.ActivityResult;
+import com.getcapacitor.annotation.ActivityCallback;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.List;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -127,6 +136,32 @@ public final class TerraMobilePlugin extends Plugin {
         } catch (Exception exception) { reject(call, "Could not read saved TeraBox accounts."); }
     }
 
+    @PluginMethod public void refreshQuota(PluginCall call) {
+        String accountId = call.getString("accountId", "");
+        new Thread(() -> {
+            try {
+                String output = rclone.run(accountId, "about", rclone.remotePath(accountId, ""));
+                long total = parseQuotaBytes(output, "Total");
+                long used = parseQuotaBytes(output, "Used");
+                if (total <= 0L) throw new IOException("TeraBox did not return a storage limit.");
+                store.setQuota(accountId, total, used);
+                JSONObject account = store.find(accountId);
+                JSObject response = new JSObject();
+                response.put("account", AndroidDriveStore.publicAccount(account));
+                call.resolve(response);
+            } catch (Exception exception) { call.reject("TeraBox quota is unavailable right now. Try again later."); }
+        }, "terradrive-quota").start();
+    }
+
+    private static long parseQuotaBytes(String output, String label) throws IOException {
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("(?im)^\\s*" + label + ":\\s*([0-9]+(?:\\.[0-9]+)?)\\s*(B|KiB|MiB|GiB|TiB)\\b").matcher(output);
+        if (!matcher.find()) throw new IOException("Quota field unavailable.");
+        double value = Double.parseDouble(matcher.group(1));
+        String unit = matcher.group(2);
+        int power = unit.equals("B") ? 0 : unit.equals("KiB") ? 1 : unit.equals("MiB") ? 2 : unit.equals("GiB") ? 3 : 4;
+        return (long) (value * Math.pow(1024, power));
+    }
+
     @PluginMethod public void addAccount(PluginCall call) {
         String email = call.getString("email", "").trim();
         String sessionInput = call.getString("sessionCookie", "");
@@ -155,6 +190,291 @@ public final class TerraMobilePlugin extends Plugin {
                 call.reject(message);
             }
         }, "terradrive-account-verify").start();
+    }
+
+    @PluginMethod public void listFiles(PluginCall call) {
+        String accountId = call.getString("accountId", "");
+        String folder = call.getString("path", "");
+        new Thread(() -> {
+            try {
+                String safePath = safeCloudPath(folder);
+                JSONArray entries = rclone.list(accountId, safePath);
+                JSONArray result = new JSONArray();
+                for (int i = 0; i < entries.length(); i++) {
+                    JSONObject entry = entries.getJSONObject(i);
+                    String name = entry.optString("Name", "");
+                    if (name.isEmpty() || name.contains("/") || name.equals(".") || name.equals("..")) continue;
+                    boolean directory = entry.optBoolean("IsDir");
+                    JSONObject item = new JSONObject();
+                    item.put("name", name);
+                    item.put("path", safePath.isEmpty() ? name : safePath + "/" + name);
+                    item.put("kind", directory ? "folder" : "file");
+                    item.put("sizeBytes", directory ? 0L : Math.max(0L, entry.optLong("Size", 0L)));
+                    item.put("modifiedAt", entry.optString("ModTime", ""));
+                    result.put(item);
+                }
+                JSObject response = new JSObject();
+                response.put("entries", result);
+                call.resolve(response);
+            } catch (Exception exception) { call.reject("Could not list this TeraBox folder. Check your connection and session."); }
+        }, "terradrive-list-files").start();
+    }
+
+    @PluginMethod public void uploadFiles(PluginCall call) {
+        String accountId = call.getString("accountId", "");
+        String parentPath = safeCloudPath(call.getString("parentPath", ""));
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivityForResult(call, intent, "uploadFilesResult");
+    }
+
+    @ActivityCallback private void uploadFilesResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != android.app.Activity.RESULT_OK || result.getData() == null) {
+            JSObject cancelled = new JSObject();
+            cancelled.put("cancelled", true);
+            call.resolve(cancelled);
+            return;
+        }
+        String accountId = call.getString("accountId", "");
+        String parentPath = safeCloudPath(call.getString("parentPath", ""));
+        Intent data = result.getData();
+        List<Uri> selected = new java.util.ArrayList<>();
+        if (data.getClipData() != null) {
+            for (int i = 0; i < data.getClipData().getItemCount(); i++) selected.add(data.getClipData().getItemAt(i).getUri());
+        } else if (data.getData() != null) selected.add(data.getData());
+        new Thread(() -> {
+            JSONArray uploaded = new JSONArray();
+            try {
+                for (Uri uri : selected) {
+                    String name = safeCloudName(displayName(uri));
+                    File local = File.createTempFile("terradrive-upload-", ".part", getContext().getCacheDir());
+                    try {
+                        long bytes = copyUriToFile(uri, local);
+                        if (bytes > 4L * 1024L * 1024L * 1024L) throw new IOException("Files larger than 4 GiB are not supported yet.");
+                        String remoteDestination = joinCloudPath(parentPath, name);
+                        ensureRemoteMissing(accountId, remoteDestination);
+                        rclone.runTransfer(accountId, "copyto", local.getAbsolutePath(), rclone.remotePath(accountId, remoteDestination));
+                        uploaded.put(name);
+                    } finally { local.delete(); }
+                }
+                JSObject response = new JSObject();
+                response.put("cancelled", false);
+                response.put("names", uploaded);
+                call.resolve(response);
+            } catch (Exception exception) { call.reject(exception.getMessage() == null ? "Upload failed. Check the network and try again." : exception.getMessage()); }
+        }, "terradrive-upload").start();
+    }
+
+    @PluginMethod public void downloadFile(PluginCall call) {
+        String path = safeCloudPath(call.getString("path", ""));
+        if (path.isEmpty()) { call.reject("Choose a file to download."); return; }
+        String suggested = path.substring(path.lastIndexOf('/') + 1);
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(mimeTypeForName(suggested));
+        intent.putExtra(Intent.EXTRA_TITLE, suggested);
+        startActivityForResult(call, intent, "downloadFileResult");
+    }
+
+    @ActivityCallback private void downloadFileResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != android.app.Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
+            call.resolve(new JSObject().put("cancelled", true));
+            return;
+        }
+        String accountId = call.getString("accountId", "");
+        String path = safeCloudPath(call.getString("path", ""));
+        Uri destination = result.getData().getData();
+        new Thread(() -> {
+            File local = null;
+            try {
+                local = File.createTempFile("terradrive-download-", ".part", getContext().getCacheDir());
+                rclone.runTransfer(accountId, "copyto", rclone.remotePath(accountId, path), local.getAbsolutePath());
+                try (java.io.InputStream input = new java.io.FileInputStream(local);
+                     java.io.OutputStream output = getContext().getContentResolver().openOutputStream(destination, "w")) {
+                    if (output == null) throw new IOException("Android could not open the selected destination.");
+                    byte[] buffer = new byte[64 * 1024];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                    output.flush();
+                }
+                JSObject response = new JSObject();
+                response.put("cancelled", false);
+                response.put("name", path.substring(path.lastIndexOf('/') + 1));
+                call.resolve(response);
+            } catch (Exception exception) { call.reject("Download failed. Check the destination and network."); }
+            finally { if (local != null) local.delete(); }
+        }, "terradrive-download").start();
+    }
+
+    private String displayName(Uri uri) throws IOException {
+        try (Cursor cursor = getContext().getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (index >= 0) return cursor.getString(index);
+            }
+        }
+        String name = uri.getLastPathSegment();
+        return name == null ? "upload.bin" : name;
+    }
+
+    private long copyUriToFile(Uri uri, File destination) throws IOException {
+        long total = 0;
+        try (java.io.InputStream input = getContext().getContentResolver().openInputStream(uri);
+             java.io.OutputStream output = new java.io.FileOutputStream(destination)) {
+            if (input == null) throw new IOException("Android could not read the selected file.");
+            byte[] buffer = new byte[64 * 1024];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                total += count;
+                if (total > 4L * 1024L * 1024L * 1024L) throw new IOException("Files larger than 4 GiB are not supported yet.");
+                output.write(buffer, 0, count);
+            }
+        }
+        return total;
+    }
+
+    private static String mimeTypeForName(String name) {
+        String extension = android.webkit.MimeTypeMap.getFileExtensionFromUrl(name);
+        String mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
+        return mime == null ? "application/octet-stream" : mime;
+    }
+
+    @PluginMethod public void createFolder(PluginCall call) {
+        String accountId = call.getString("accountId", "");
+        String parent = call.getString("parentPath", "");
+        String name = safeCloudName(call.getString("name", ""));
+        runFileCommand(call, accountId, () -> rclone.run(accountId, "mkdir", rclone.remotePath(accountId, joinCloudPath(parent, name))));
+    }
+
+    @PluginMethod public void renameFile(PluginCall call) {
+        String accountId = call.getString("accountId", "");
+        String source = safeCloudPath(call.getString("path", ""));
+        String name = safeCloudName(call.getString("name", ""));
+        if (source.isEmpty()) { call.reject("Cannot rename an account root."); return; }
+        String parent = source.contains("/") ? source.substring(0, source.lastIndexOf('/')) : "";
+        String destination = joinCloudPath(parent, name);
+        runFileCommand(call, accountId, () -> {
+            ensureRemoteMissing(accountId, destination);
+            return rclone.run(accountId, "moveto", rclone.remotePath(accountId, source), rclone.remotePath(accountId, destination));
+        });
+    }
+
+    @PluginMethod public void moveFile(PluginCall call) {
+        String accountId = call.getString("accountId", "");
+        String source = safeCloudPath(call.getString("path", ""));
+        String destinationFolder = safeCloudPath(call.getString("destinationFolder", ""));
+        if (source.isEmpty()) { call.reject("Cannot move an account root."); return; }
+        String name = source.substring(source.lastIndexOf('/') + 1);
+        String destination = joinCloudPath(destinationFolder, name);
+        if (destination.equals(source) || destination.startsWith(source + "/")) { call.reject("A folder cannot be moved inside itself."); return; }
+        runFileCommand(call, accountId, () -> {
+            ensureRemoteMissing(accountId, destination);
+            return rclone.run(accountId, "moveto", rclone.remotePath(accountId, source), rclone.remotePath(accountId, destination));
+        });
+    }
+
+    @PluginMethod public void copyFile(PluginCall call) {
+        String accountId = call.getString("accountId", "");
+        String source = safeCloudPath(call.getString("path", ""));
+        String destinationFolder = safeCloudPath(call.getString("destinationFolder", ""));
+        if (source.isEmpty()) { call.reject("Cannot copy an account root."); return; }
+        String name = source.substring(source.lastIndexOf('/') + 1);
+        String destination = joinCloudPath(destinationFolder, name);
+        if (destination.equals(source) || destination.startsWith(source + "/")) { call.reject("A folder cannot be copied inside itself."); return; }
+        new Thread(() -> {
+            try {
+                JSONObject entry = findAndroidEntry(accountId, source);
+                ensureAndroidCopyWithinLimit(accountId, source, entry);
+                ensureRemoteMissing(accountId, destination);
+                String operation = entry.optBoolean("IsDir") ? "copy" : "copyto";
+                rclone.runTransfer(accountId, operation, rclone.remotePath(accountId, source), rclone.remotePath(accountId, destination));
+                call.resolve();
+            } catch (Exception exception) { call.reject("Could not copy this TeraBox item."); }
+        }, "terradrive-copy-file").start();
+    }
+
+    @PluginMethod public void deleteFile(PluginCall call) {
+        String accountId = call.getString("accountId", "");
+        String source = safeCloudPath(call.getString("path", ""));
+        if (source.isEmpty()) { call.reject("Cannot delete an account root."); return; }
+        new Thread(() -> {
+            try {
+                JSONObject entry = findAndroidEntry(accountId, source);
+                rclone.run(accountId, entry.optBoolean("IsDir") ? "purge" : "deletefile", rclone.remotePath(accountId, source));
+                call.resolve();
+            } catch (Exception exception) { call.reject("Could not delete this TeraBox item."); }
+        }, "terradrive-delete-file").start();
+    }
+
+    private interface AndroidFileCommand { String run() throws Exception; }
+
+    private void runFileCommand(PluginCall call, String accountId, AndroidFileCommand command) {
+        new Thread(() -> {
+            try { command.run(); call.resolve(); }
+            catch (Exception exception) { call.reject("The TeraBox file operation failed. Check the session and network."); }
+        }, "terradrive-file-command").start();
+    }
+
+    private void ensureRemoteMissing(String accountId, String path) throws Exception {
+        String parent = path.contains("/") ? path.substring(0, path.lastIndexOf('/')) : "";
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        JSONArray siblings = rclone.list(accountId, parent);
+        for (int i = 0; i < siblings.length(); i++) {
+            if (name.equals(siblings.getJSONObject(i).optString("Name"))) {
+                throw new IOException("An item with this name already exists in the destination folder.");
+            }
+        }
+    }
+
+    private void ensureAndroidCopyWithinLimit(String accountId, String path, JSONObject entry) throws Exception {
+        if (!entry.optBoolean("IsDir")) {
+            if (entry.optLong("Size", 0L) > 4L * 1024L * 1024L * 1024L) throw new IOException("Files larger than 4 GiB cannot be copied yet.");
+            return;
+        }
+        JSONArray children = rclone.list(accountId, path);
+        for (int i = 0; i < children.length(); i++) {
+            JSONObject child = children.getJSONObject(i);
+            String name = child.optString("Name", "");
+            if (name.isEmpty() || name.contains("/") || name.equals(".") || name.equals("..")) continue;
+            ensureAndroidCopyWithinLimit(accountId, path + "/" + name, child);
+        }
+    }
+
+    private JSONObject findAndroidEntry(String accountId, String path) throws Exception {
+        String parent = path.contains("/") ? path.substring(0, path.lastIndexOf('/')) : "";
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        JSONArray entries = rclone.list(accountId, parent);
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject entry = entries.getJSONObject(i);
+            if (name.equals(entry.optString("Name"))) return entry;
+        }
+        throw new IllegalArgumentException("Cloud item no longer exists.");
+    }
+
+    private static String safeCloudPath(String value) {
+        String path = value == null ? "" : value.replace('\\', '/').replaceAll("^/+|/+$", "");
+        if (path.indexOf('\0') >= 0 || path.equals("..") || path.startsWith("../") || path.contains("/../") || path.endsWith("/..")) {
+            throw new IllegalArgumentException("Invalid cloud path.");
+        }
+        return path;
+    }
+
+    private static String safeCloudName(String value) {
+        String name = value == null ? "" : value.trim();
+        if (name.isEmpty() || name.equals(".") || name.equals("..") || name.contains("/") || name.contains("\\") || name.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("Enter a valid file or folder name.");
+        }
+        return name;
+    }
+
+    private static String joinCloudPath(String parent, String name) {
+        String safeParent = safeCloudPath(parent);
+        return safeParent.isEmpty() ? name : safeParent + "/" + name;
     }
 
     @PluginMethod public void removeAccount(PluginCall call) {

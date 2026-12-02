@@ -129,19 +129,27 @@ function App() {
 
   const accountIds = accounts.map((account) => account.id).join(',');
   useEffect(() => {
-    if (isAndroidNative || !window.terraDesktop || !accountIds) return;
-    const timer = window.setInterval(async () => {
+    if (!accountIds || (!isAndroidNative && !window.terraDesktop)) return;
+    const refreshQuota = async () => {
       try {
-        const current = await window.terraDesktop!.accounts.list();
-        await Promise.allSettled(current.filter((account) => account.mounted).map((account) => window.terraDesktop!.accounts.refreshQuota(account.id)));
-        setAccounts(await window.terraDesktop!.accounts.list());
+        if (isAndroidNative) {
+          const current = (await androidDrive.listAccounts()).accounts;
+          await Promise.allSettled(current.filter((account) => account.mounted).map((account) => androidDrive.refreshQuota({ accountId: account.id })));
+          setAccounts((await androidDrive.listAccounts()).accounts);
+        } else {
+          const current = await window.terraDesktop!.accounts.list();
+          await Promise.allSettled(current.filter((account) => account.mounted).map((account) => window.terraDesktop!.accounts.refreshQuota(account.id)));
+          setAccounts(await window.terraDesktop!.accounts.list());
+        }
       } catch { /* Keep last-known quota visible if the service is temporarily unavailable. */ }
-    }, 120000);
+    };
+    void refreshQuota();
+    const timer = window.setInterval(refreshQuota, 120000);
     return () => window.clearInterval(timer);
   }, [accountIds]);
 
   useEffect(() => {
-    if (isAndroidNative || !window.terraDesktop || !selectedAccount?.mounted) {
+    if ((!isAndroidNative && !window.terraDesktop) || !selectedAccount?.mounted) {
       setEntries([]);
       setFilesBusy(false);
       return;
@@ -150,7 +158,9 @@ function App() {
     const refresh = async () => {
       try {
         setFilesBusy(true);
-        const items = await window.terraDesktop!.files.list(selectedAccount.id, folder);
+        const items = isAndroidNative
+          ? (await androidDrive.listFiles({ accountId: selectedAccount.id, path: folder })).entries
+          : await window.terraDesktop!.files.list(selectedAccount.id, folder);
         if (active) { setEntries(items); setFileNotice(''); }
       } catch (error) {
         if (active) { setEntries([]); setFileNotice(error instanceof Error ? error.message : 'Could not read the mounted drive.'); }
@@ -168,29 +178,44 @@ function App() {
     else if (window.terraDesktop) setAccounts(await window.terraDesktop.accounts.list());
   };
   const refreshQuotaNow = async () => {
-    if (!window.terraDesktop || accounts.length === 0) return;
+    if ((!window.terraDesktop && !isAndroidNative) || accounts.length === 0) return;
     setAccountNotice('Refreshing quota from TeraBox…');
-    const results = await Promise.allSettled(accounts.map((account) => window.terraDesktop!.accounts.refreshQuota(account.id)));
+    const results = await Promise.allSettled(accounts.map((account) => isAndroidNative
+      ? androidDrive.refreshQuota({ accountId: account.id })
+      : window.terraDesktop!.accounts.refreshQuota(account.id)));
     await refreshAccountsNow();
     const failed = results.filter((result) => result.status === 'rejected').length;
     setAccountNotice(failed ? `Quota refreshed for ${accounts.length - failed} account(s); ${failed} could not be refreshed.` : 'Live quota refreshed from TeraBox.');
   };
   const refreshFilesNow = async () => {
-    if (window.terraDesktop && selectedAccount?.mounted) {
+    if ((window.terraDesktop || isAndroidNative) && selectedAccount?.mounted) {
       setFilesBusy(true);
-      try { setEntries(await window.terraDesktop.files.list(selectedAccount.id, folder)); setFileNotice(''); }
+      try {
+        const items = isAndroidNative
+          ? (await androidDrive.listFiles({ accountId: selectedAccount.id, path: folder })).entries
+          : await window.terraDesktop!.files.list(selectedAccount.id, folder);
+        setEntries(items); setFileNotice('');
+      }
       catch (error) { setFileNotice(error instanceof Error ? error.message : 'Could not refresh files.'); }
       finally { setFilesBusy(false); }
     }
   };
   const recordAction = (text: string) => setRecentActions((actions) => [{ id: Date.now(), text, at: new Date().toISOString() }, ...actions].slice(0, 40));
   const runFileAction = async (action: () => Promise<void>, label: string) => {
-    if (!window.terraDesktop || !selectedAccount?.mounted) return setFileNotice('Mount an account before changing its files.');
+    if ((!window.terraDesktop && !isAndroidNative) || !selectedAccount?.mounted) return setFileNotice('Connect and enable an account before changing its files.');
     setFileNotice('');
     try { await action(); recordAction(label); await refreshFilesNow(); }
     catch (error) { setFileNotice(error instanceof Error ? error.message : 'The file operation did not complete.'); }
   };
   const uploadFiles = async () => {
+    if (isAndroidNative) {
+      if (!selectedAccount?.mounted) return setFileNotice('Enable an account before uploading.');
+      try {
+        const result = await androidDrive.uploadFiles({ accountId: selectedAccount.id, parentPath: folder });
+        if (!result.cancelled) { recordAction(`Uploaded ${result.names?.join(', ') ?? 'files'}`); await refreshFilesNow(); }
+      } catch (error) { setFileNotice(error instanceof Error ? error.message : 'Upload failed.'); }
+      return;
+    }
     if (!window.terraDesktop || !selectedAccount?.mounted) return setFileNotice('Mount an account before uploading.');
     try {
       const result = await window.terraDesktop.files.upload(selectedAccount.id, folder);
@@ -198,14 +223,24 @@ function App() {
     } catch (error) { setFileNotice(error instanceof Error ? error.message : 'Upload failed.'); }
   };
   const createFolder = async () => {
-    if (!window.terraDesktop || !selectedAccount?.mounted) return setFileNotice('Mount an account before creating folders.');
+    if ((!window.terraDesktop && !isAndroidNative) || !selectedAccount?.mounted) return setFileNotice('Enable an account before creating folders.');
     const name = window.prompt('New folder name');
     if (!name) return;
-    await runFileAction(async () => { await window.terraDesktop!.files.createFolder(selectedAccount.id, folder, name); }, `Created folder ${name}`);
+    await runFileAction(async () => {
+      if (isAndroidNative) await androidDrive.createFolder({ accountId: selectedAccount!.id, parentPath: folder, name });
+      else await window.terraDesktop!.files.createFolder(selectedAccount!.id, folder, name);
+    }, `Created folder ${name}`);
   };
   const openFile = async (entry: TerraDesktopFile) => {
     if (!selectedAccount) return;
     if (entry.kind === 'folder') { setFolder(entry.path); setQuery(''); return; }
+    if (isAndroidNative) {
+      try {
+        const result = await androidDrive.downloadFile({ accountId: selectedAccount.id, path: entry.path });
+        if (!result.cancelled) recordAction(`Downloaded ${result.name || entry.name}`);
+      } catch (error) { setFileNotice(error instanceof Error ? error.message : 'Download failed.'); }
+      return;
+    }
     if (!window.terraDesktop) return;
     try {
       const result = await window.terraDesktop.files.download(selectedAccount.id, entry.path);
@@ -214,22 +249,34 @@ function App() {
   };
   const renameFile = async (entry: TerraDesktopFile) => {
     const name = window.prompt('Rename to', entry.name);
-    if (!name || name === entry.name || !window.terraDesktop || !selectedAccount) return;
-    await runFileAction(async () => { await window.terraDesktop!.files.rename(selectedAccount.id, entry.path, name); }, `Renamed ${entry.name} to ${name}`);
+    if (!name || name === entry.name || (!window.terraDesktop && !isAndroidNative) || !selectedAccount) return;
+    await runFileAction(async () => {
+      if (isAndroidNative) await androidDrive.renameFile({ accountId: selectedAccount!.id, path: entry.path, name });
+      else await window.terraDesktop!.files.rename(selectedAccount!.id, entry.path, name);
+    }, `Renamed ${entry.name} to ${name}`);
   };
   const moveFile = async (entry: TerraDesktopFile) => {
     const destination = window.prompt('Move to folder path (leave empty for drive root)', '');
-    if (destination == null || !window.terraDesktop || !selectedAccount) return;
-    await runFileAction(async () => { await window.terraDesktop!.files.move(selectedAccount.id, entry.path, destination); }, `Moved ${entry.name}`);
+    if (destination == null || (!window.terraDesktop && !isAndroidNative) || !selectedAccount) return;
+    await runFileAction(async () => {
+      if (isAndroidNative) await androidDrive.moveFile({ accountId: selectedAccount!.id, path: entry.path, destinationFolder: destination });
+      else await window.terraDesktop!.files.move(selectedAccount!.id, entry.path, destination);
+    }, `Moved ${entry.name}`);
   };
   const deleteFile = async (entry: TerraDesktopFile) => {
-    if (!window.confirm(`Delete “${entry.name}” from TeraBox? This cannot be undone.`) || !window.terraDesktop || !selectedAccount) return;
-    await runFileAction(async () => { await window.terraDesktop!.files.remove(selectedAccount.id, entry.path); }, `Deleted ${entry.name}`);
+    if (!window.confirm(`Delete “${entry.name}” from TeraBox? This cannot be undone.`) || (!window.terraDesktop && !isAndroidNative) || !selectedAccount) return;
+    await runFileAction(async () => {
+      if (isAndroidNative) await androidDrive.deleteFile({ accountId: selectedAccount!.id, path: entry.path });
+      else await window.terraDesktop!.files.remove(selectedAccount!.id, entry.path);
+    }, `Deleted ${entry.name}`);
   };
   const copyFile = async (entry: TerraDesktopFile) => {
     const destination = window.prompt('Copy to folder path (leave empty for drive root)', folder);
-    if (destination == null || !window.terraDesktop || !selectedAccount) return;
-    await runFileAction(async () => { await window.terraDesktop!.files.copy(selectedAccount.id, entry.path, destination); }, `Copied ${entry.name}`);
+    if (destination == null || (!window.terraDesktop && !isAndroidNative) || !selectedAccount) return;
+    await runFileAction(async () => {
+      if (isAndroidNative) await androidDrive.copyFile({ accountId: selectedAccount!.id, path: entry.path, destinationFolder: destination });
+      else await window.terraDesktop!.files.copy(selectedAccount!.id, entry.path, destination);
+    }, `Copied ${entry.name}`);
   };
 
   useEffect(() => {
@@ -398,7 +445,7 @@ function App() {
         </header>
 
         <div className="page-scroll">
-          <div className="preview-banner"><span className="banner-icon"><Sparkles size={16} /></span><span><b>{isAndroidNative ? 'Android Files' : desktopAvailable ? 'Live mounted drives' : 'Desktop app required'}</b> — {isAndroidNative ? 'browse account files through Android’s system file picker.' : desktopAvailable ? 'file listings refresh automatically every five seconds from the mounted drive.' : 'connect a drive in the installed desktop app to see live account files.'}</span>{isAndroidNative ? <button onClick={openAndroidFiles}>Browse files <ArrowRight size={14} /></button> : desktopAvailable ? <button onClick={() => setPage('drives')}>Manage drives <ArrowRight size={14} /></button> : null}</div>
+          <div className="preview-banner"><span className="banner-icon"><Sparkles size={16} /></span><span><b>{isAndroidNative ? 'Android native file manager' : desktopAvailable ? 'Live mounted drives' : 'Desktop app required'}</b> — {isAndroidNative ? 'browse, upload, download and organize your cloud files inside TerraDrive.' : desktopAvailable ? 'file listings refresh automatically every five seconds from the mounted drive.' : 'connect a drive in the installed desktop app to see live account files.'}</span>{isAndroidNative ? <button onClick={goToFiles}>Open file manager <ArrowRight size={14} /></button> : desktopAvailable ? <button onClick={() => setPage('drives')}>Manage drives <ArrowRight size={14} /></button> : null}</div>
           {accountNotice && <div className="account-notice global-notice"><ShieldCheck size={15} /> <span>{accountNotice}</span>{appInfo?.mountDriver && !appInfo.driverInstalled && /macfuse|winfsp|fuse 3/i.test(accountNotice) && window.terraDesktop && <button className="text-action" onClick={() => void window.terraDesktop?.openSetup(appInfo.mountDriver!)}>Set up {appInfo.mountDriver} <ArrowRight size={14} /></button>}</div>}
           {page === 'overview' && <Overview accounts={accounts} files={entries} recentActions={recentActions} totalQuota={totalQuota} goToFiles={goToFiles} goToDrives={() => setPage('drives')} goToSettings={() => setPage('settings')} openConnect={() => setDialog(true)} androidNative={isAndroidNative} openAndroidFiles={openAndroidFiles} onOpenFile={openFile} />}
           {page === 'files' && <FilesPage accounts={accounts} selectedAccountId={selectedAccount?.id ?? ''} onSelectAccount={(id) => { setSelectedAccountId(id); setFolder(''); setSelectedEntryPath(''); }} files={filesForUi} query={query} folder={folder} setFolder={setFolder} androidNative={isAndroidNative} desktopAvailable={desktopAvailable} loading={filesBusy} notice={fileNotice} onRefresh={refreshFilesNow} onUpload={uploadFiles} onCreateFolder={createFolder} onOpen={openFile} onRename={renameFile} onMove={moveFile} onCopy={copyFile} onDelete={deleteFile} onSelectEntry={(entry) => setSelectedEntryPath(entry.path)} onBrowseAndroid={openAndroidFiles} onAccounts={() => setPage('drives')} />}
@@ -418,11 +465,11 @@ function Overview({ accounts, files, recentActions, totalQuota, goToFiles, goToD
   const quotaPercent = totalQuota ? Math.min(100, totalQuota.used / totalQuota.total * 100) : 0;
   const actualFiles = files.slice(0, 5);
   return <section className="content-wrap">
-    <div className="welcome-row"><div><div className="eyebrow">TERABOX VIRTUAL DRIVE <span className="eyebrow-line" /></div><h1>{androidNative ? <>Your TeraBox files, <span>right in Android Files.</span></> : <>Your cloud files, <span>always current.</span></>}</h1><p className="intro-copy">{androidNative ? 'Open and save account files through Android’s file picker.' : 'Manage each verified session as its own real-time drive.'}</p></div><button className="button-primary" onClick={openConnect}><Plus size={17} /> Add session</button></div>
+    <div className="welcome-row"><div><div className="eyebrow">TERABOX VIRTUAL DRIVE <span className="eyebrow-line" /></div><h1>{androidNative ? <>Your TeraBox files, <span>right inside TerraDrive.</span></> : <>Your cloud files, <span>always current.</span></>}</h1><p className="intro-copy">{androidNative ? 'Browse, upload, download and organize your cloud files directly in TerraDrive.' : 'Manage each verified session as its own real-time drive.'}</p></div><button className="button-primary" onClick={openConnect}><Plus size={17} /> Add session</button></div>
     <div className="overview-grid"><div className="overview-main">
-      <div className="storage-hero panel"><div className="storage-hero-copy"><div className="section-kicker"><HardDrive size={15} /> {androidNative ? 'ANDROID STORAGE ACCESS' : 'LIVE DRIVE QUOTA'} <span className="preview-label">{totalQuota ? 'LIVE' : '—'}</span></div><h2>{androidNative ? 'Accounts in Android Files' : 'Storage from connected accounts'}</h2><p>{androidNative ? 'Your connected accounts appear as separate storage locations.' : 'Quota is read from connected accounts; values are not estimated.'}</p><div className="storage-total"><strong>{totalQuota ? formatBytes(totalQuota.used) : '—'}</strong><span>{totalQuota ? `used of ${formatBytes(totalQuota.total)}` : 'quota unavailable'}</span></div><div className="hero-track"><span style={{ width: `${quotaPercent}%` }} /></div><div className="storage-breakdown"><span><i className="legend green" />{androidNative ? `${mounted} account${mounted === 1 ? '' : 's'} available` : `${mounted} mounted drive${mounted === 1 ? '' : 's'}`}</span>{totalQuota && <span>{quotaPercent.toFixed(1)}% used</span>}</div></div><div className="ring-wrap"><div className="storage-ring"><div><strong>{androidNative ? 'SAF' : totalQuota ? `${Math.round(quotaPercent)}%` : '—'}</strong><span>{androidNative ? 'enabled' : 'used'}</span></div></div><div className="ring-caption"><span className="ring-check"><Check size={12} /></span>{androidNative ? 'Android Files' : totalQuota ? 'Live quota' : 'No quota data'}</div></div></div>
-      <div className="section-heading"><div><h2>{androidNative ? 'Cloud files' : 'Drive root'}</h2><p>{androidNative ? 'Browse through Android Files' : 'Live contents of the selected mounted account'}</p></div><button className="text-action" onClick={androidNative ? openAndroidFiles : goToFiles}>{androidNative ? 'Browse Android Files' : 'Open files'} <ArrowRight size={15} /></button></div>
-      {androidNative ? <div className="transfer-empty panel"><span className="transfer-empty-icon"><HardDrive size={20} /></span><h2>Browse in Android Files</h2><p>Select a connected TerraDrive account from your system file picker.</p><button className="button-dark" onClick={openAndroidFiles}>Browse accounts <ArrowRight size={15} /></button></div> : actualFiles.length ? <FileTable files={actualFiles.map((entry) => displayFile(entry))} onOpen={onOpenFile} /> : <div className="accounts-empty panel"><span className="accounts-empty-icon"><FolderOpen size={20} /></span><h2>{mounted ? 'This drive is empty' : 'Mount a drive to see files'}</h2><p>Only files returned by the mounted TeraBox drive are shown here; no sample rows are used.</p><button className="button-dark" onClick={mounted ? goToFiles : goToDrives}>{mounted ? 'Browse files' : 'Manage drives'} <ArrowRight size={15} /></button></div>}
+      <div className="storage-hero panel"><div className="storage-hero-copy"><div className="section-kicker"><HardDrive size={15} /> {androidNative ? 'ANDROID STORAGE ACCESS' : 'LIVE DRIVE QUOTA'} <span className="preview-label">{totalQuota ? 'LIVE' : '—'}</span></div><h2>{androidNative ? 'Android cloud storage' : 'Storage from connected accounts'}</h2><p>{androidNative ? 'Your connected accounts appear as separate drives inside the app and Android Files.' : 'Quota is read from connected accounts; values are not estimated.'}</p><div className="storage-total"><strong>{totalQuota ? formatBytes(totalQuota.used) : '—'}</strong><span>{totalQuota ? `used of ${formatBytes(totalQuota.total)}` : 'quota unavailable'}</span></div><div className="hero-track"><span style={{ width: `${quotaPercent}%` }} /></div><div className="storage-breakdown"><span><i className="legend green" />{androidNative ? `${mounted} account${mounted === 1 ? '' : 's'} available` : `${mounted} mounted drive${mounted === 1 ? '' : 's'}`}</span>{totalQuota && <span>{quotaPercent.toFixed(1)}% used</span>}</div></div><div className="ring-wrap"><div className="storage-ring"><div><strong>{androidNative ? 'SAF' : totalQuota ? `${Math.round(quotaPercent)}%` : '—'}</strong><span>{androidNative ? 'enabled' : 'used'}</span></div></div><div className="ring-caption"><span className="ring-check"><Check size={12} /></span>{androidNative ? 'Android Files' : totalQuota ? 'Live quota' : 'No quota data'}</div></div></div>
+      <div className="section-heading"><div><h2>{androidNative ? 'Cloud files' : 'Drive root'}</h2><p>{androidNative ? 'Browse your connected cloud account' : 'Live contents of the selected mounted account'}</p></div><button className="text-action" onClick={goToFiles}>Open files <ArrowRight size={15} /></button></div>
+      {actualFiles.length ? <FileTable files={actualFiles.map((entry) => displayFile(entry))} onOpen={onOpenFile} /> : <div className="accounts-empty panel"><span className="accounts-empty-icon"><FolderOpen size={20} /></span><h2>{mounted ? 'This drive is empty' : 'Mount a drive to see files'}</h2><p>Only files returned by the mounted TeraBox drive are shown here; no sample rows are used.</p><button className="button-dark" onClick={mounted ? goToFiles : goToDrives}>{mounted ? 'Browse files' : 'Manage drives'} <ArrowRight size={15} /></button></div>}
       <div className="feature-row"><div className="feature-card"><span className="feature-icon mint"><ShieldCheck size={18} /></span><div><b>{androidNative ? 'Private sessions' : 'Encrypted sessions'}</b><p>{androidNative ? 'Session values stay encrypted with Android Keystore.' : 'Secrets are stored with the operating system credential service.'}</p></div></div><div className="feature-card"><span className="feature-icon sand"><RefreshCw size={18} /></span><div><b>Live file refresh</b><p>Visible directory contents refresh from the drive every five seconds.</p></div></div></div>
     </div><aside className="overview-side"><div className="connection-panel panel"><div className="side-panel-head"><span className="side-icon">{mounted ? <HardDrive size={18} /> : <CloudOff size={18} />}</span><span className="small-status">{mounted} MOUNTED</span></div><h3>{mounted ? 'Your drives are ready' : 'Connect a TeraBox drive'}</h3><p>{accounts.length ? `${accounts.length} saved account session${accounts.length === 1 ? '' : 's'}. Each drive appears independently in your file manager.` : 'Add a session from your own browser. It is verified and encrypted locally.'}</p><button className="button-dark" onClick={accounts.length ? goToDrives : openConnect}>{accounts.length ? 'Manage drives' : 'Connect account'} <ArrowRight size={15} /></button><div className="mount-target"><HardDrive size={14} /><span><b>{androidNative ? 'Android storage location' : 'OS mount requirement'}</b><small>{androidNative ? 'Separate account roots in Android Files' : 'macOS: macFUSE · Windows: WinFsp · Linux: FUSE 3'}</small></span></div><div className="privacy-note"><LockKeyhole size={14} /><span>Session values are secrets. Never share them in chat or screenshots.</span></div></div>
       <div className="activity-panel panel"><div className="side-heading"><h3>Recent activity</h3><button className="more-button" onClick={goToFiles} aria-label="View files"><ArrowRight size={16} /></button></div>{recentActions.length ? <div className="recent-activity-list">{recentActions.slice(0, 4).map((item) => <div key={item.id}><b>{item.text}</b><small>{formatDate(item.at)}</small></div>)}</div> : <div className="activity-empty"><span className="activity-empty-icon"><Activity size={18} /></span><b>No app actions yet</b><p>Uploads and file changes started in TerraDrive will appear here.</p></div>}</div>
@@ -436,11 +483,10 @@ function FileTable({ files, onOpen, onRename, onMove, onCopy, onDelete, onSelect
 }
 
 function FilesPage({ accounts, selectedAccountId, onSelectAccount, files, query, folder, setFolder, androidNative, desktopAvailable, loading, notice, onRefresh, onUpload, onCreateFolder, onOpen, onRename, onMove, onCopy, onDelete, onSelectEntry, onBrowseAndroid, onAccounts }: { accounts: TerraAccount[]; selectedAccountId: string; onSelectAccount: (id: string) => void; files: DisplayFile[]; query: string; folder: string; setFolder: (value: string) => void; androidNative: boolean; desktopAvailable: boolean; loading: boolean; notice: string; onRefresh: () => Promise<void>; onUpload: () => Promise<void>; onCreateFolder: () => Promise<void>; onOpen: (entry: TerraDesktopFile) => void; onRename: (entry: TerraDesktopFile) => void; onMove: (entry: TerraDesktopFile) => void; onCopy: (entry: TerraDesktopFile) => void; onDelete: (entry: TerraDesktopFile) => void; onSelectEntry: (entry: TerraDesktopFile) => void; onBrowseAndroid: () => void; onAccounts: () => void }) {
-  if (androidNative) return <section className="content-wrap files-content"><div className="files-title-row"><div><div className="eyebrow">ANDROID FILES <span className="eyebrow-line" /></div><h1>Browse cloud files</h1><p className="intro-copy">Open an account from the Android system file picker.</p></div><button className="button-primary" onClick={onBrowseAndroid}><FolderOpen size={17} /> Open Android Files</button></div><div className="transfer-empty panel"><span className="transfer-empty-icon"><HardDrive size={20} /></span><h2>Your cloud appears in Android Files</h2><p>Choose TerraDrive in the system picker’s storage locations to browse, open, and save files.</p><button className="button-dark" onClick={onBrowseAndroid}>Browse accounts <ArrowRight size={15} /></button></div></section>;
   const crumbs = folder ? folder.split('/') : [];
-  if (!desktopAvailable) return <section className="content-wrap files-content"><div className="eyebrow">YOUR LIBRARY</div><h1>My files</h1><div className="accounts-empty panel"><h2>Desktop app required</h2><p>This browser does not have access to local drive mounts. Open TerraDrive desktop to browse live files.</p></div></section>;
+  if (!desktopAvailable && !androidNative) return <section className="content-wrap files-content"><div className="eyebrow">YOUR LIBRARY</div><h1>My files</h1><div className="accounts-empty panel"><h2>Desktop app required</h2><p>This browser does not have access to local drive mounts. Open TerraDrive desktop to browse live files.</p></div></section>;
   if (!accounts.some((account) => account.mounted)) return <section className="content-wrap files-content"><div className="eyebrow">YOUR LIBRARY</div><h1>My files</h1><div className="accounts-empty panel"><span className="accounts-empty-icon"><FolderOpen size={20} /></span><h2>Mount an account first</h2><p>After a drive is mounted, TerraDrive will list the live contents here.</p><button className="button-dark" onClick={onAccounts}>Manage drives <ArrowRight size={15} /></button></div></section>;
-  return <section className="content-wrap files-content"><div className="files-title-row"><div><div className="eyebrow">LIVE DRIVE CONTENTS</div><h1>My files</h1><p className="intro-copy">Changes refresh automatically every five seconds.</p></div><div className="files-page-actions"><select value={selectedAccountId} onChange={(event) => onSelectAccount(event.target.value)} aria-label="Choose mounted account">{accounts.filter((account) => account.mounted).map((account) => <option key={account.id} value={account.id}>{account.displayName || account.email || 'TeraBox account'}</option>)}</select><button className="button-dark" onClick={() => void onRefresh()} title="Refresh (⌘/Ctrl+R)"><RefreshCw size={16} /> Refresh</button><button className="button-dark" onClick={() => void onCreateFolder()} title="New folder (⌘/Ctrl+Shift+N)"><Plus size={16} /> New folder</button><button className="button-primary" onClick={() => void onUpload()} title="Upload (⌘/Ctrl+U)"><UploadCloud size={16} /> Upload</button></div></div>
+  return <section className="content-wrap files-content"><div className="files-title-row"><div><div className="eyebrow">{androidNative ? 'ANDROID CLOUD FILES' : 'LIVE DRIVE CONTENTS'}</div><h1>My files</h1><p className="intro-copy">{androidNative ? 'Browse and manage TeraBox files inside TerraDrive.' : 'Changes refresh automatically every five seconds.'}</p></div><div className="files-page-actions"><select value={selectedAccountId} onChange={(event) => onSelectAccount(event.target.value)} aria-label="Choose mounted account">{accounts.filter((account) => account.mounted).map((account) => <option key={account.id} value={account.id}>{account.displayName || account.email || 'TeraBox account'}</option>)}</select><button className="button-dark" onClick={() => void onRefresh()} title="Refresh (⌘/Ctrl+R)"><RefreshCw size={16} /> Refresh</button><button className="button-dark" onClick={() => void onCreateFolder()} title="New folder (⌘/Ctrl+Shift+N)"><Plus size={16} /> New folder</button><button className="button-primary" onClick={() => void onUpload()} title="Upload (⌘/Ctrl+U)"><UploadCloud size={16} /> Upload</button></div></div>
     <div className="folder-tabs"><button className={!folder ? 'selected' : ''} onClick={() => setFolder('')}><Home size={14} /> Drive root</button>{crumbs.map((part, index) => <span className="crumb-part" key={`${part}-${index}`}><ChevronRight size={14} /><button className={index === crumbs.length - 1 ? 'selected' : ''} onClick={() => setFolder(crumbs.slice(0, index + 1).join('/'))}>{part}</button></span>)}<span className="folder-spacer" /><span className="folder-live">{loading ? 'Refreshing…' : `${files.length} item${files.length === 1 ? '' : 's'}`}</span></div>
     {notice && <div className="account-notice">{notice}</div>}{query && <div className="files-toolbar">Search in this folder: “{query}”</div>}
     {files.length ? <FileTable files={files} onOpen={onOpen} onRename={onRename} onMove={onMove} onCopy={onCopy} onDelete={onDelete} onSelect={onSelectEntry} /> : <div className="empty-search panel">{loading ? <RefreshCw size={20} /> : <FolderOpen size={20} />}<b>{loading ? 'Reading live drive…' : query ? 'No matching files' : 'This folder is empty'}</b><span>{query ? 'Try another name or clear the search.' : 'Upload a file or create a folder to get started.'}</span></div>}
@@ -449,7 +495,7 @@ function FilesPage({ accounts, selectedAccountId, onSelectAccount, files, query,
 
 function AccountsPage({ accounts, notice, busy, mountDriver, driverInstalled, onAdd, onRefreshQuota, onMountChange, onRenameAccount, onRemove, androidNative, onBrowseAndroid, onOpenMount, onSetup, onSelect }: { accounts: TerraAccount[]; notice: string; busy: boolean; mountDriver: string; driverInstalled: boolean; onAdd: () => void; onRefreshQuota: () => Promise<void>; onMountChange: (accountId: string, mounted: boolean) => void; onRenameAccount: (account: TerraAccount) => void; onRemove: (account: TerraAccount) => void; androidNative: boolean; onBrowseAndroid: () => void; onOpenMount: (accountId: string) => void; onSetup: (driver: string) => void; onSelect: (accountId: string) => void }) {
   const mountedCount = accounts.filter((account) => account.mounted).length;
-  return <section className="content-wrap accounts-content"><div className="accounts-title-row"><div><div className="eyebrow">SEPARATE SESSIONS, SEPARATE DRIVES</div><h1>Accounts & drives</h1><p className="intro-copy">One verified session per account, with isolated storage.</p></div><div className="topbar-actions">{androidNative && <button className="button-dark" onClick={onBrowseAndroid}><FolderOpen size={15} /> Browse files</button>}{!androidNative && accounts.length > 0 && <button className="button-dark" onClick={() => void onRefreshQuota()}><RefreshCw size={15} /> Refresh quota</button>}<button className="button-primary" onClick={onAdd}><Plus size={17} /> Connect another session</button></div></div>
+  return <section className="content-wrap accounts-content"><div className="accounts-title-row"><div><div className="eyebrow">SEPARATE SESSIONS, SEPARATE DRIVES</div><h1>Accounts & drives</h1><p className="intro-copy">One verified session per account, with isolated storage.</p></div><div className="topbar-actions">{androidNative && <button className="button-dark" onClick={onBrowseAndroid}><FolderOpen size={15} /> Browse files</button>}{accounts.length > 0 && <button className="button-dark" onClick={() => void onRefreshQuota()}><RefreshCw size={15} /> Refresh quota</button>}<button className="button-primary" onClick={onAdd}><Plus size={17} /> Connect another session</button></div></div>
     <div className="account-summary"><div className="account-stat"><span className="account-stat-icon"><Cloud size={17} /></span><div><b>{accounts.length}</b><span>Connected sessions</span></div></div><div className="account-stat"><span className="account-stat-icon blue"><HardDrive size={17} /></span><div><b>{mountedCount}</b><span>{androidNative ? 'Android Files roots' : 'Mounted drives'}</span></div></div><div className="account-stat account-stat-note"><ShieldCheck size={16} /><span>{androidNative ? 'Sessions are encrypted with Android Keystore.' : 'Sessions are stored encrypted; each drive has its own mount path.'}</span></div></div>
     {!androidNative && mountDriver && <div className={`account-notice driver-notice ${driverInstalled ? 'driver-ready' : 'driver-missing'}`}><HardDrive size={15} /><span>{mountDriver}: {driverInstalled ? (mountDriver === 'macFUSE' ? 'macFUSE and libfuse detected; reinstall is not needed.' : 'detected and available.') : 'not detected on this device.'}</span>{!driverInstalled && <button className="text-action" onClick={() => onSetup(mountDriver)}>{mountDriver === 'macFUSE' ? 'Install macFUSE' : `Set up ${mountDriver}`} <ArrowRight size={14} /></button>}{mountDriver === 'macFUSE' && !driverInstalled && <small className="driver-steps-inline">Install macFUSE, approve its system software in macOS Privacy & Security (or the installer prompt), restart if requested, then try mounting again.</small>}</div>}
     {notice && <div className="account-notice"><ShieldCheck size={15} /> <span>{notice}</span>{!androidNative && !driverInstalled && /macfuse|winfsp|fuse 3/i.test(notice) && <button className="text-action" onClick={() => onSetup(mountDriver)}>Set up {mountDriver} <ArrowRight size={14} /></button>}</div>}

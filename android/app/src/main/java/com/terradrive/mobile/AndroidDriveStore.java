@@ -79,6 +79,22 @@ final class AndroidDriveStore {
         return decrypt(account.getString("encryptedSession"), id);
     }
 
+    void setQuota(String id, long totalBytes, long usedBytes) throws Exception {
+        synchronized (lock) {
+            List<JSONObject> accounts = list();
+            boolean found = false;
+            for (JSONObject account : accounts) {
+                if (id.equals(account.optString("id"))) {
+                    account.put("quotaTotalBytes", Math.max(0L, totalBytes));
+                    account.put("quotaUsedBytes", Math.max(0L, usedBytes));
+                    found = true;
+                }
+            }
+            if (!found) throw new IllegalArgumentException("Drive account not found.");
+            save(accounts);
+        }
+    }
+
     void setMounted(String id, boolean mounted) throws Exception {
         synchronized (lock) {
             List<JSONObject> accounts = list();
@@ -138,7 +154,12 @@ final class AndroidDriveStore {
         safe.put("email", record.getString("email"));
         safe.put("displayName", record.optString("displayName", record.getString("email")));
         safe.put("mountPath", "Android Files");
-        safe.put("quota", JSONObject.NULL);
+        if (record.has("quotaTotalBytes") && record.has("quotaUsedBytes")) {
+            JSONObject quota = new JSONObject();
+            quota.put("totalBytes", record.optLong("quotaTotalBytes", 0L));
+            quota.put("usedBytes", record.optLong("quotaUsedBytes", 0L));
+            safe.put("quota", quota);
+        } else safe.put("quota", JSONObject.NULL);
         safe.put("mounted", record.optBoolean("mounted", true));
         safe.put("createdAt", record.optString("createdAt"));
         return safe;

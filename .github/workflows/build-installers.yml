@@ -1,6 +1,9 @@
 name: Build TerraDrive installers
 
 on:
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       publish_release:
@@ -15,6 +18,7 @@ on:
     branches:
       - main
       - 'arena/**'
+      - 'feat/**'
     tags:
       - 'v*'
 
