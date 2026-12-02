@@ -198,7 +198,14 @@ function App() {
     catch (error) { setFileNotice(error instanceof Error ? error.message : 'The file operation did not complete.'); }
   };
   const uploadFiles = async () => {
-    if (isAndroidNative) { setFileNotice('On Android, use Android Files to upload into a TerraDrive location. Select the TerraDrive account, then copy files from your device.'); await openAndroidFiles(); return; }
+    if (isAndroidNative) {
+      if (!selectedAccount?.mounted) return setFileNotice('Enable an account before uploading.');
+      try {
+        const result = await androidDrive.uploadFiles({ accountId: selectedAccount.id, parentPath: folder });
+        if (!result.cancelled) { recordAction(`Uploaded ${result.names?.join(', ') ?? 'files'}`); await refreshFilesNow(); }
+      } catch (error) { setFileNotice(error instanceof Error ? error.message : 'Upload failed.'); }
+      return;
+    }
     if (!window.terraDesktop || !selectedAccount?.mounted) return setFileNotice('Mount an account before uploading.');
     try {
       const result = await window.terraDesktop.files.upload(selectedAccount.id, folder);
@@ -217,7 +224,13 @@ function App() {
   const openFile = async (entry: TerraDesktopFile) => {
     if (!selectedAccount) return;
     if (entry.kind === 'folder') { setFolder(entry.path); setQuery(''); return; }
-    if (isAndroidNative) { setFileNotice('To open or download this file on Android, use Browse in Android Files and select the TerraDrive location.'); await openAndroidFiles(); return; }
+    if (isAndroidNative) {
+      try {
+        const result = await androidDrive.downloadFile({ accountId: selectedAccount.id, path: entry.path });
+        if (!result.cancelled) recordAction(`Downloaded ${result.name || entry.name}`);
+      } catch (error) { setFileNotice(error instanceof Error ? error.message : 'Download failed.'); }
+      return;
+    }
     if (!window.terraDesktop) return;
     try {
       const result = await window.terraDesktop.files.download(selectedAccount.id, entry.path);
