@@ -11,8 +11,10 @@ interface TerraMobileBridge {
   setMounted(payload: { accountId: string; mounted: boolean }): Promise<void>;
   setDisplayName(payload: { accountId: string; displayName: string }): Promise<void>;
   listFiles(payload: { accountId: string; path: string }): Promise<{ entries: TerraDesktopFile[] }>;
-  uploadFiles(payload: { accountId: string; parentPath: string }): Promise<{ cancelled: boolean; names?: string[] }>;
-  downloadFile(payload: { accountId: string; path: string }): Promise<{ cancelled: boolean; name?: string }>;
+  uploadFiles(payload: { accountId: string; parentPath: string }): Promise<{ cancelled: boolean; queued?: Array<{ id: string; name: string }> }>;
+  downloadFile(payload: { accountId: string; path: string }): Promise<{ cancelled: boolean; transferId?: string; name?: string }>;
+  listTransfers(): Promise<{ transfers: AndroidTransfer[] }>;
+  cancelTransfer(payload: { transferId: string }): Promise<void>;
   createFolder(payload: { accountId: string; parentPath: string; name: string }): Promise<void>;
   renameFile(payload: { accountId: string; path: string; name: string }): Promise<void>;
   moveFile(payload: { accountId: string; path: string; destinationFolder: string }): Promise<void>;
@@ -22,6 +24,18 @@ interface TerraMobileBridge {
   requestUpdateNotifications(): Promise<{ granted: boolean }>;
   downloadUpdate(payload: { url: string; version: string }): Promise<{ downloadId: number }>;
   getUpdateStatus(): Promise<{ status: 'idle' | 'downloading' | 'ready' | 'error' | 'paused'; downloaded?: number; total?: number }>;
+}
+
+export interface AndroidTransfer {
+  id: string;
+  state: 'enqueued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | string;
+  direction: 'upload' | 'download';
+  accountId: string;
+  cloudPath?: string;
+  completed: number;
+  total: number;
+  current?: string;
+  error?: string;
 }
 
 export const androidDrive = registerPlugin<TerraMobileBridge>('TerraMobile');
