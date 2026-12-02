@@ -1,6 +1,10 @@
 package com.terradrive.mobile;
 
 import android.content.Intent;
+import android.net.Uri;
+import android.database.Cursor;
+import android.provider.OpenableColumns;
+import androidx.activity.result.ActivityResult;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -183,6 +187,126 @@ public final class TerraMobilePlugin extends Plugin {
                 call.resolve(response);
             } catch (Exception exception) { call.reject("Could not list this TeraBox folder. Check your connection and session."); }
         }, "terradrive-list-files").start();
+    }
+
+    @PluginMethod public void uploadFiles(PluginCall call) {
+        String accountId = call.getString("accountId", "");
+        String parentPath = safeCloudPath(call.getString("parentPath", ""));
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivityForResult(call, intent, "uploadFilesResult");
+    }
+
+    @ActivityCallback private void uploadFilesResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != android.app.Activity.RESULT_OK || result.getData() == null) {
+            call.resolve(new JSObject().put("cancelled", true));
+            return;
+        }
+        String accountId = call.getString("accountId", "");
+        String parentPath = safeCloudPath(call.getString("parentPath", ""));
+        Intent data = result.getData();
+        List<Uri> selected = new java.util.ArrayList<>();
+        if (data.getClipData() != null) {
+            for (int i = 0; i < data.getClipData().getItemCount(); i++) selected.add(data.getClipData().getItemAt(i).getUri());
+        } else if (data.getData() != null) selected.add(data.getData());
+        new Thread(() -> {
+            JSONArray uploaded = new JSONArray();
+            try {
+                for (Uri uri : selected) {
+                    String name = safeCloudName(displayName(uri));
+                    File local = File.createTempFile("terradrive-upload-", ".part", getContext().getCacheDir());
+                    try {
+                        long bytes = copyUriToFile(uri, local);
+                        if (bytes > 4L * 1024L * 1024L * 1024L) throw new IOException("Files larger than 4 GiB are not supported yet.");
+                        rclone.run(accountId, "copyto", local.getAbsolutePath(), rclone.remotePath(accountId, joinCloudPath(parentPath, name)));
+                        uploaded.put(name);
+                    } finally { local.delete(); }
+                }
+                JSObject response = new JSObject();
+                response.put("cancelled", false);
+                response.put("names", uploaded);
+                call.resolve(response);
+            } catch (Exception exception) { call.reject(exception.getMessage() == null ? "Upload failed. Check the network and try again." : exception.getMessage()); }
+        }, "terradrive-upload").start();
+    }
+
+    @PluginMethod public void downloadFile(PluginCall call) {
+        String path = safeCloudPath(call.getString("path", ""));
+        if (path.isEmpty()) { call.reject("Choose a file to download."); return; }
+        String suggested = path.substring(path.lastIndexOf('/') + 1);
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(mimeTypeForName(suggested));
+        intent.putExtra(Intent.EXTRA_TITLE, suggested);
+        startActivityForResult(call, intent, "downloadFileResult");
+    }
+
+    @ActivityCallback private void downloadFileResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != android.app.Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
+            call.resolve(new JSObject().put("cancelled", true));
+            return;
+        }
+        String accountId = call.getString("accountId", "");
+        String path = safeCloudPath(call.getString("path", ""));
+        Uri destination = result.getData().getData();
+        new Thread(() -> {
+            File local = null;
+            try {
+                local = File.createTempFile("terradrive-download-", ".part", getContext().getCacheDir());
+                rclone.run(accountId, "copyto", rclone.remotePath(accountId, path), local.getAbsolutePath());
+                try (java.io.InputStream input = new java.io.FileInputStream(local);
+                     java.io.OutputStream output = getContext().getContentResolver().openOutputStream(destination, "w")) {
+                    if (output == null) throw new IOException("Android could not open the selected destination.");
+                    byte[] buffer = new byte[64 * 1024];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                    output.flush();
+                }
+                JSObject response = new JSObject();
+                response.put("cancelled", false);
+                response.put("name", path.substring(path.lastIndexOf('/') + 1));
+                call.resolve(response);
+            } catch (Exception exception) { call.reject("Download failed. Check the destination and network."); }
+            finally { if (local != null) local.delete(); }
+        }, "terradrive-download").start();
+    }
+
+    private String displayName(Uri uri) throws IOException {
+        try (Cursor cursor = getContext().getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (index >= 0) return cursor.getString(index);
+            }
+        }
+        String name = uri.getLastPathSegment();
+        return name == null ? "upload.bin" : name;
+    }
+
+    private long copyUriToFile(Uri uri, File destination) throws IOException {
+        long total = 0;
+        try (java.io.InputStream input = getContext().getContentResolver().openInputStream(uri);
+             java.io.OutputStream output = new java.io.FileOutputStream(destination)) {
+            if (input == null) throw new IOException("Android could not read the selected file.");
+            byte[] buffer = new byte[64 * 1024];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                total += count;
+                if (total > 4L * 1024L * 1024L * 1024L) throw new IOException("Files larger than 4 GiB are not supported yet.");
+                output.write(buffer, 0, count);
+            }
+        }
+        return total;
+    }
+
+    private static String mimeTypeForName(String name) {
+        String extension = android.webkit.MimeTypeMap.getFileExtensionFromUrl(name);
+        String mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
+        return mime == null ? "application/octet-stream" : mime;
     }
 
     @PluginMethod public void createFolder(PluginCall call) {
