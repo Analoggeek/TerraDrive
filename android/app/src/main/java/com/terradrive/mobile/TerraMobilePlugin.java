@@ -261,7 +261,7 @@ public final class TerraMobilePlugin extends Plugin {
             for (Uri uri : selected) {
                 getContext().getContentResolver().takePersistableUriPermission(uri, grantedFlags & Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 String name = safeCloudName(displayName(uri));
-                UUID transferId = enqueueTransfer(accountId, "upload", uri.toString(), parentPath, "");
+                UUID transferId = enqueueTransfer(accountId, "upload", uri.toString(), parentPath, "", name);
                 JSONObject item = new JSONObject();
                 item.put("id", transferId.toString());
                 item.put("name", name);
@@ -299,7 +299,7 @@ public final class TerraMobilePlugin extends Plugin {
         try {
             int grantedFlags = result.getData().getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             getContext().getContentResolver().takePersistableUriPermission(destination, grantedFlags);
-            UUID transferId = enqueueTransfer(accountId, "download", destination.toString(), "", path);
+            UUID transferId = enqueueTransfer(accountId, "download", destination.toString(), "", path, path.substring(path.lastIndexOf("/") + 1));
             JSObject response = new JSObject();
             response.put("cancelled", false);
             response.put("transferId", transferId.toString());
@@ -311,13 +311,14 @@ public final class TerraMobilePlugin extends Plugin {
     }
 
 
-    private UUID enqueueTransfer(String accountId, String direction, String uri, String parentPath, String cloudPath) {
+    private UUID enqueueTransfer(String accountId, String direction, String uri, String parentPath, String cloudPath, String fileName) {
         Data input = new Data.Builder()
                 .putString(TerraTransferWorker.KEY_ACCOUNT, accountId)
                 .putString(TerraTransferWorker.KEY_DIRECTION, direction)
                 .putString(TerraTransferWorker.KEY_URI, uri)
                 .putString(TerraTransferWorker.KEY_PARENT, parentPath)
                 .putString(TerraTransferWorker.KEY_PATH, cloudPath)
+                .putString(TerraTransferWorker.KEY_NAME, fileName)
                 .build();
         Constraints constraints = new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build();
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(TerraTransferWorker.class)
@@ -343,6 +344,7 @@ public final class TerraMobilePlugin extends Plugin {
                     item.put("direction", info.getInputData().getString(TerraTransferWorker.KEY_DIRECTION));
                     item.put("accountId", info.getInputData().getString(TerraTransferWorker.KEY_ACCOUNT));
                     item.put("cloudPath", info.getInputData().getString(TerraTransferWorker.KEY_PATH));
+                    item.put("name", info.getInputData().getString(TerraTransferWorker.KEY_NAME));
                     item.put("completed", info.getProgress().getInt("completed", 0));
                     item.put("total", info.getProgress().getInt("total", 1));
                     item.put("current", info.getProgress().getString("current"));
