@@ -533,6 +533,10 @@ function TransfersPage({ actions, androidNative }: { actions: RecentAction[]; an
     try { await androidDrive.cancelTransfer({ transferId: id }); }
     catch (error) { setNotice(error instanceof Error ? error.message : 'Could not cancel this transfer.'); }
   };
+  const retry = async (id: string) => {
+    try { await androidDrive.retryTransfer({ transferId: id }); setNotice('Transfer queued again.'); }
+    catch (error) { setNotice(error instanceof Error ? error.message : 'Could not retry this transfer.'); }
+  };
   const activeTransfers = transfers.filter((item) => item.state === 'running' || item.state === 'enqueued' || item.state === 'blocked');
   const history = transfers.filter((item) => !activeTransfers.includes(item));
   const label = (state: string) => state === 'enqueued' ? 'Queued' : state === 'running' ? 'In progress' : state === 'succeeded' ? 'Completed' : state === 'failed' ? 'Failed' : state === 'cancelled' ? 'Cancelled' : state;
@@ -551,7 +555,7 @@ function TransfersPage({ actions, androidNative }: { actions: RecentAction[]; an
       <div className="transfer-section-heading"><h2>Transfer history</h2><span>{history.length} tasks</span></div>
       {history.length ? <div className="transfer-history panel">{history.slice().reverse().map((item) => <div className="transfer-history-row" key={item.id}>
         <span className={'transfer-history-status ' + item.state}>{item.state === 'succeeded' ? <Check size={14} /> : item.state === 'failed' ? <X size={14} /> : <Activity size={14} />}</span>
-        <div><b>{name(item)}</b><small>{item.direction === 'upload' ? 'Upload' : 'Download'} · {label(item.state)}</small>{item.error && <small className="transfer-error">{item.error}</small>}</div>
+        <div><b>{name(item)}</b><small>{item.direction === 'upload' ? 'Upload' : 'Download'} · {label(item.state)}</small>{item.error && <small className="transfer-error">{item.error}</small>}</div>{item.state === 'failed' && <button className="account-action" onClick={() => void retry(item.id)}>Retry</button>}
       </div>)}</div> : <p className="transfer-history-empty">Completed and failed tasks will be listed here.</p>}
     </> : <div className="transfer-empty panel"><span className="transfer-empty-icon"><ArrowUpFromLine size={20} /></span><h2>{actions.length ? actions.length + ' recent actions' : 'No app transfers yet'}</h2>{actions.length ? <div className="transfer-activity-list">{actions.map((action) => <div key={action.id}><Check size={15} /><b>{action.text}</b><span>{formatDate(action.at)}</span></div>)}</div> : <p>Use Upload or open a file from My files. Each confirmed operation appears here; no placeholder counts are shown.</p>}</div>}
   </section>;
