@@ -4,7 +4,12 @@ import android.content.Intent;
 import android.net.Uri;
 import android.database.Cursor;
 import android.provider.OpenableColumns;
-import androidx.activity.result.ActivityResult;
+import com.getcapacitor.ActivityResult;
+import com.getcapacitor.annotation.ActivityCallback;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.List;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
