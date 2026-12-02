@@ -129,12 +129,18 @@ function App() {
 
   const accountIds = accounts.map((account) => account.id).join(',');
   useEffect(() => {
-    if (isAndroidNative || !window.terraDesktop || !accountIds) return;
+    if (!accountIds || (!isAndroidNative && !window.terraDesktop)) return;
     const timer = window.setInterval(async () => {
       try {
-        const current = await window.terraDesktop!.accounts.list();
-        await Promise.allSettled(current.filter((account) => account.mounted).map((account) => window.terraDesktop!.accounts.refreshQuota(account.id)));
-        setAccounts(await window.terraDesktop!.accounts.list());
+        if (isAndroidNative) {
+          const current = (await androidDrive.listAccounts()).accounts;
+          await Promise.allSettled(current.filter((account) => account.mounted).map((account) => androidDrive.refreshQuota({ accountId: account.id })));
+          setAccounts((await androidDrive.listAccounts()).accounts);
+        } else {
+          const current = await window.terraDesktop!.accounts.list();
+          await Promise.allSettled(current.filter((account) => account.mounted).map((account) => window.terraDesktop!.accounts.refreshQuota(account.id)));
+          setAccounts(await window.terraDesktop!.accounts.list());
+        }
       } catch { /* Keep last-known quota visible if the service is temporarily unavailable. */ }
     }, 120000);
     return () => window.clearInterval(timer);
@@ -170,9 +176,11 @@ function App() {
     else if (window.terraDesktop) setAccounts(await window.terraDesktop.accounts.list());
   };
   const refreshQuotaNow = async () => {
-    if (!window.terraDesktop || accounts.length === 0) return;
+    if ((!window.terraDesktop && !isAndroidNative) || accounts.length === 0) return;
     setAccountNotice('Refreshing quota from TeraBox…');
-    const results = await Promise.allSettled(accounts.map((account) => window.terraDesktop!.accounts.refreshQuota(account.id)));
+    const results = await Promise.allSettled(accounts.map((account) => isAndroidNative
+      ? androidDrive.refreshQuota({ accountId: account.id })
+      : window.terraDesktop!.accounts.refreshQuota(account.id)));
     await refreshAccountsNow();
     const failed = results.filter((result) => result.status === 'rejected').length;
     setAccountNotice(failed ? `Quota refreshed for ${accounts.length - failed} account(s); ${failed} could not be refreshed.` : 'Live quota refreshed from TeraBox.');
@@ -435,7 +443,7 @@ function App() {
         </header>
 
         <div className="page-scroll">
-          <div className="preview-banner"><span className="banner-icon"><Sparkles size={16} /></span><span><b>{isAndroidNative ? 'Android Files' : desktopAvailable ? 'Live mounted drives' : 'Desktop app required'}</b> — {isAndroidNative ? 'browse account files through Android’s system file picker.' : desktopAvailable ? 'file listings refresh automatically every five seconds from the mounted drive.' : 'connect a drive in the installed desktop app to see live account files.'}</span>{isAndroidNative ? <button onClick={openAndroidFiles}>Browse files <ArrowRight size={14} /></button> : desktopAvailable ? <button onClick={() => setPage('drives')}>Manage drives <ArrowRight size={14} /></button> : null}</div>
+          <div className="preview-banner"><span className="banner-icon"><Sparkles size={16} /></span><span><b>{isAndroidNative ? 'Android Files' : desktopAvailable ? 'Live mounted drives' : 'Desktop app required'}</b> — {isAndroidNative ? 'browse, upload, download and manage cloud files inside TerraDrive.' : desktopAvailable ? 'file listings refresh automatically every five seconds from the mounted drive.' : 'connect a drive in the installed desktop app to see live account files.'}</span>{isAndroidNative ? <button onClick={openAndroidFiles}>Browse files <ArrowRight size={14} /></button> : desktopAvailable ? <button onClick={() => setPage('drives')}>Manage drives <ArrowRight size={14} /></button> : null}</div>
           {accountNotice && <div className="account-notice global-notice"><ShieldCheck size={15} /> <span>{accountNotice}</span>{appInfo?.mountDriver && !appInfo.driverInstalled && /macfuse|winfsp|fuse 3/i.test(accountNotice) && window.terraDesktop && <button className="text-action" onClick={() => void window.terraDesktop?.openSetup(appInfo.mountDriver!)}>Set up {appInfo.mountDriver} <ArrowRight size={14} /></button>}</div>}
           {page === 'overview' && <Overview accounts={accounts} files={entries} recentActions={recentActions} totalQuota={totalQuota} goToFiles={goToFiles} goToDrives={() => setPage('drives')} goToSettings={() => setPage('settings')} openConnect={() => setDialog(true)} androidNative={isAndroidNative} openAndroidFiles={openAndroidFiles} onOpenFile={openFile} />}
           {page === 'files' && <FilesPage accounts={accounts} selectedAccountId={selectedAccount?.id ?? ''} onSelectAccount={(id) => { setSelectedAccountId(id); setFolder(''); setSelectedEntryPath(''); }} files={filesForUi} query={query} folder={folder} setFolder={setFolder} androidNative={isAndroidNative} desktopAvailable={desktopAvailable} loading={filesBusy} notice={fileNotice} onRefresh={refreshFilesNow} onUpload={uploadFiles} onCreateFolder={createFolder} onOpen={openFile} onRename={renameFile} onMove={moveFile} onCopy={copyFile} onDelete={deleteFile} onSelectEntry={(entry) => setSelectedEntryPath(entry.path)} onBrowseAndroid={openAndroidFiles} onAccounts={() => setPage('drives')} />}
@@ -455,9 +463,9 @@ function Overview({ accounts, files, recentActions, totalQuota, goToFiles, goToD
   const quotaPercent = totalQuota ? Math.min(100, totalQuota.used / totalQuota.total * 100) : 0;
   const actualFiles = files.slice(0, 5);
   return <section className="content-wrap">
-    <div className="welcome-row"><div><div className="eyebrow">TERABOX VIRTUAL DRIVE <span className="eyebrow-line" /></div><h1>{androidNative ? <>Your TeraBox files, <span>right in Android Files.</span></> : <>Your cloud files, <span>always current.</span></>}</h1><p className="intro-copy">{androidNative ? 'Open and save account files through Android’s file picker.' : 'Manage each verified session as its own real-time drive.'}</p></div><button className="button-primary" onClick={openConnect}><Plus size={17} /> Add session</button></div>
+    <div className="welcome-row"><div><div className="eyebrow">TERABOX VIRTUAL DRIVE <span className="eyebrow-line" /></div><h1>{androidNative ? <>Your TeraBox files, <span>right inside TerraDrive.</span></> : <>Your cloud files, <span>always current.</span></>}</h1><p className="intro-copy">{androidNative ? 'Browse, upload, download and organize your cloud files directly in TerraDrive.' : 'Manage each verified session as its own real-time drive.'}</p></div><button className="button-primary" onClick={openConnect}><Plus size={17} /> Add session</button></div>
     <div className="overview-grid"><div className="overview-main">
-      <div className="storage-hero panel"><div className="storage-hero-copy"><div className="section-kicker"><HardDrive size={15} /> {androidNative ? 'ANDROID STORAGE ACCESS' : 'LIVE DRIVE QUOTA'} <span className="preview-label">{totalQuota ? 'LIVE' : '—'}</span></div><h2>{androidNative ? 'Accounts in Android Files' : 'Storage from connected accounts'}</h2><p>{androidNative ? 'Your connected accounts appear as separate storage locations.' : 'Quota is read from connected accounts; values are not estimated.'}</p><div className="storage-total"><strong>{totalQuota ? formatBytes(totalQuota.used) : '—'}</strong><span>{totalQuota ? `used of ${formatBytes(totalQuota.total)}` : 'quota unavailable'}</span></div><div className="hero-track"><span style={{ width: `${quotaPercent}%` }} /></div><div className="storage-breakdown"><span><i className="legend green" />{androidNative ? `${mounted} account${mounted === 1 ? '' : 's'} available` : `${mounted} mounted drive${mounted === 1 ? '' : 's'}`}</span>{totalQuota && <span>{quotaPercent.toFixed(1)}% used</span>}</div></div><div className="ring-wrap"><div className="storage-ring"><div><strong>{androidNative ? 'SAF' : totalQuota ? `${Math.round(quotaPercent)}%` : '—'}</strong><span>{androidNative ? 'enabled' : 'used'}</span></div></div><div className="ring-caption"><span className="ring-check"><Check size={12} /></span>{androidNative ? 'Android Files' : totalQuota ? 'Live quota' : 'No quota data'}</div></div></div>
+      <div className="storage-hero panel"><div className="storage-hero-copy"><div className="section-kicker"><HardDrive size={15} /> {androidNative ? 'ANDROID STORAGE ACCESS' : 'LIVE DRIVE QUOTA'} <span className="preview-label">{totalQuota ? 'LIVE' : '—'}</span></div><h2>{androidNative ? 'Android cloud storage' : 'Storage from connected accounts'}</h2><p>{androidNative ? 'Your connected accounts appear as separate drives inside the app and Android Files.' : 'Quota is read from connected accounts; values are not estimated.'}</p><div className="storage-total"><strong>{totalQuota ? formatBytes(totalQuota.used) : '—'}</strong><span>{totalQuota ? `used of ${formatBytes(totalQuota.total)}` : 'quota unavailable'}</span></div><div className="hero-track"><span style={{ width: `${quotaPercent}%` }} /></div><div className="storage-breakdown"><span><i className="legend green" />{androidNative ? `${mounted} account${mounted === 1 ? '' : 's'} available` : `${mounted} mounted drive${mounted === 1 ? '' : 's'}`}</span>{totalQuota && <span>{quotaPercent.toFixed(1)}% used</span>}</div></div><div className="ring-wrap"><div className="storage-ring"><div><strong>{androidNative ? 'SAF' : totalQuota ? `${Math.round(quotaPercent)}%` : '—'}</strong><span>{androidNative ? 'enabled' : 'used'}</span></div></div><div className="ring-caption"><span className="ring-check"><Check size={12} /></span>{androidNative ? 'Android Files' : totalQuota ? 'Live quota' : 'No quota data'}</div></div></div>
       <div className="section-heading"><div><h2>{androidNative ? 'Cloud files' : 'Drive root'}</h2><p>{androidNative ? 'Browse your connected cloud account' : 'Live contents of the selected mounted account'}</p></div><button className="text-action" onClick={goToFiles}>Open files <ArrowRight size={15} /></button></div>
       {actualFiles.length ? <FileTable files={actualFiles.map((entry) => displayFile(entry))} onOpen={onOpenFile} /> : <div className="accounts-empty panel"><span className="accounts-empty-icon"><FolderOpen size={20} /></span><h2>{mounted ? 'This drive is empty' : 'Mount a drive to see files'}</h2><p>Only files returned by the mounted TeraBox drive are shown here; no sample rows are used.</p><button className="button-dark" onClick={mounted ? goToFiles : goToDrives}>{mounted ? 'Browse files' : 'Manage drives'} <ArrowRight size={15} /></button></div>}
       <div className="feature-row"><div className="feature-card"><span className="feature-icon mint"><ShieldCheck size={18} /></span><div><b>{androidNative ? 'Private sessions' : 'Encrypted sessions'}</b><p>{androidNative ? 'Session values stay encrypted with Android Keystore.' : 'Secrets are stored with the operating system credential service.'}</p></div></div><div className="feature-card"><span className="feature-icon sand"><RefreshCw size={18} /></span><div><b>Live file refresh</b><p>Visible directory contents refresh from the drive every five seconds.</p></div></div></div>
