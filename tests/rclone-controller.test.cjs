@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { normalizeSession, parseQuota, parseMountedPaths } = require('../desktop/rclone-controller.cjs');
+const { normalizeSession, parseQuota, parseMountRecords, parseMountedPaths } = require('../desktop/rclone-controller.cjs');
 
 test('accepts an NDUS value or extracts it from a browser cookie string', () => {
   assert.equal(normalizeSession('opaque-session-value'), 'opaque-session-value');
@@ -15,8 +15,12 @@ test('rejects empty or config-injection session values', () => {
 });
 
 test('parses macOS and Linux mount tables with escaped spaces', () => {
-  assert.deepEqual(parseMountedPaths(String.raw`/dev/macfuse2 on /Users/me/Tera\040Drive (macfuse, nodev, nosuid)`, 'darwin'), ['/Users/me/Tera Drive']);
-  assert.deepEqual(parseMountedPaths(String.raw`36 25 0:32 / /Users/me/Tera\040Drive rw,nosuid - fuse.rclone rclone rw`, 'linux'), ['/Users/me/Tera Drive']);
+  const escapedSpace = `${String.fromCharCode(92)}040`;
+  const macMount = `/dev/macfuse2 on /Users/me/Tera${escapedSpace}Drive (macfuse, nodev, nosuid)`;
+  assert.deepEqual(parseMountedPaths(macMount, 'darwin'), ['/Users/me/Tera Drive']);
+  assert.deepEqual(parseMountRecords(macMount), [{ source: '/dev/macfuse2', mountPath: '/Users/me/Tera Drive', options: 'macfuse, nodev, nosuid' }]);
+  const linuxMount = `36 25 0:32 / /Users/me/Tera${escapedSpace}Drive rw,nosuid - fuse.rclone rclone rw`;
+  assert.deepEqual(parseMountedPaths(linuxMount, 'linux'), ['/Users/me/Tera Drive']);
 });
 
 test('distinguishes mount-driver failures from rejected sessions', () => {
@@ -30,7 +34,7 @@ test('distinguishes mount-driver failures from rejected sessions', () => {
   assert.match(makeController('linux').mountPrerequisiteMessage('FUSE permission denied'), /FUSE 3/i);
   assert.match(makeController('darwin').mountPrerequisiteMessage('401 unauthorized'), /rejected this session/i);
   assert.match(makeController('darwin').mountPrerequisiteMessage('CRITICAL: failed to mount FUSE fs: cgofuse: cannot find FUSE'), /could not load macFUSE.*libfuse/i);
-  assert.match(makeController('darwin').mountPrerequisiteMessage('mount_macfuse: /dev/macfuse2 Resource busy fuse error: 16'), /device is already busy.*serializes mount requests/i);
+  assert.match(makeController('darwin').mountPrerequisiteMessage('mount_macfuse: /dev/macfuse2 Resource busy fuse error: 16'), /detaches an orphaned TerraDrive mount.*retries the mount automatically/i);
   assert.match(makeController('darwin').mountPrerequisiteMessage('Fatal error: unknown command "mount" for "rclone"'), /built without the operating system mount command/i);
   assert.match(makeController('win32').mountPrerequisiteMessage('Fatal error: unknown command "mount" for "rclone"'), /built without the operating system mount command/i);
   const detailed = makeController('darwin').mountPrerequisiteMessage('ERROR: macFUSE mount failed: ndus=secret-value cookie=secret-cookie');
@@ -81,6 +85,123 @@ test('retries a temporary TeraBox connection reset during mount startup', async 
   const result = await controller.mountAccount(account.id);
   assert.equal(result.mounted, true);
   assert.equal(spawnCount, 2);
+});
+
+test('detaches an orphaned macFUSE mount at the account path before mounting again', async (t) => {
+  const fs = require('node:fs/promises');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { EventEmitter } = require('node:events');
+  const { writeSync } = require('node:fs');
+  const { RcloneController } = require('../desktop/rclone-controller.cjs');
+  const appPath = await fs.mkdtemp(path.join(os.tmpdir(), 'terradrive-stale-macfuse-test-'));
+  t.after(() => fs.rm(appPath, { recursive: true, force: true }));
+  const account = { id: 'account-stale-macfuse', email: 'test@example.com', mountPath: path.join(appPath, 'drive') };
+  let mountIsActive = true;
+  let forceUnmountCount = 0;
+  let spawnCount = 0;
+  const controller = new RcloneController({
+    store: { get: async () => account, getSession: async () => 'test-session' },
+    resourcesPath: appPath,
+    appPath,
+    platform: 'darwin',
+    mountPointInspector: async () => mountIsActive,
+    macFuseMountInspector: async () => mountIsActive ? { source: '/dev/macfuse1', mountPath: account.mountPath, options: 'macfuse' } : null,
+    forceUnmountMountPoint: async (mountPath) => {
+      assert.equal(mountPath, account.mountPath);
+      forceUnmountCount += 1;
+      mountIsActive = false;
+    },
+    retryDelay: async () => undefined,
+    spawnProcess: (_binary, _args, options) => {
+      spawnCount += 1;
+      const child = new EventEmitter();
+      child.pid = 1400;
+      child.exitCode = null;
+      child.unref = () => undefined;
+      child.kill = () => true;
+      writeSync(options.stdio[2], 'INFO : TeraBox: Mounting on local mount path\\n');
+      setTimeout(() => { mountIsActive = true; }, 100);
+      return child;
+    },
+  });
+  controller.mountDriverStatus = () => true;
+  controller.getBinaryPath = () => '/fake/rclone';
+  controller.writeTemporaryConfig = async () => ({ directory: path.join(appPath, 'temporary'), configPath: 'fake.conf', remote: 'tdaccount' });
+  controller.cleanTemporaryConfig = async () => undefined;
+  const result = await controller.mountAccount(account.id);
+  assert.equal(result.mounted, true);
+  assert.equal(forceUnmountCount, 1);
+  assert.equal(spawnCount, 1);
+});
+
+test('explicit unmount releases a stale macFUSE mount even when its helper is no longer tracked', async (t) => {
+  const fs = require('node:fs/promises');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { RcloneController } = require('../desktop/rclone-controller.cjs');
+  const appPath = await fs.mkdtemp(path.join(os.tmpdir(), 'terradrive-stale-unmount-test-'));
+  t.after(() => fs.rm(appPath, { recursive: true, force: true }));
+  const account = { id: 'account-stale-unmount', email: 'test@example.com', mountPath: path.join(appPath, 'drive') };
+  let mountIsActive = true;
+  let forceUnmountCount = 0;
+  const controller = new RcloneController({
+    store: { get: async () => account }, resourcesPath: appPath, appPath, platform: 'darwin',
+    mountPointInspector: async () => mountIsActive,
+    macFuseMountInspector: async () => mountIsActive ? { source: '/dev/macfuse1', mountPath: account.mountPath, options: 'macfuse' } : null,
+    forceUnmountMountPoint: async () => { forceUnmountCount += 1; mountIsActive = false; },
+    retryDelay: async () => undefined,
+  });
+  const result = await controller.unmountAccount(account.id);
+  assert.deepEqual(result, { mounted: false });
+  assert.equal(forceUnmountCount, 1);
+  assert.equal(mountIsActive, false);
+});
+
+test('retries a transient macFUSE busy device rather than making the user restart the Mac', async (t) => {
+  const fs = require('node:fs/promises');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { EventEmitter } = require('node:events');
+  const { writeSync } = require('node:fs');
+  const { RcloneController } = require('../desktop/rclone-controller.cjs');
+  const appPath = await fs.mkdtemp(path.join(os.tmpdir(), 'terradrive-macfuse-retry-test-'));
+  t.after(() => fs.rm(appPath, { recursive: true, force: true }));
+  const account = { id: 'account-busy-retry', email: 'test@example.com', mountPath: path.join(appPath, 'drive') };
+  let spawnCount = 0;
+  let mountIsActive = false;
+  const controller = new RcloneController({
+    store: { get: async () => account, getSession: async () => 'test-session' },
+    resourcesPath: appPath,
+    appPath,
+    platform: 'darwin',
+    mountPointInspector: async () => mountIsActive,
+    macFuseMountInspector: async () => null,
+    retryDelay: async () => undefined,
+    spawnProcess: (_binary, _args, options) => {
+      spawnCount += 1;
+      const child = new EventEmitter();
+      child.pid = 1500 + spawnCount;
+      child.exitCode = null;
+      child.unref = () => undefined;
+      child.kill = () => true;
+      if (spawnCount < 3) {
+        writeSync(options.stdio[2], 'CRITICAL: mount_macfuse: /dev/macfuse1: Resource busy (error: 16)\\n');
+        setImmediate(() => { child.exitCode = 1; child.emit('exit', 1, null); });
+      } else {
+        writeSync(options.stdio[2], 'INFO : TeraBox: Mounting on local mount path\\n');
+        setTimeout(() => { mountIsActive = true; }, 100);
+      }
+      return child;
+    },
+  });
+  controller.mountDriverStatus = () => true;
+  controller.getBinaryPath = () => '/fake/rclone';
+  controller.writeTemporaryConfig = async () => ({ directory: path.join(appPath, 'temporary'), configPath: 'fake.conf', remote: 'tdaccount' });
+  controller.cleanTemporaryConfig = async () => undefined;
+  const result = await controller.mountAccount(account.id);
+  assert.equal(result.mounted, true);
+  assert.equal(spawnCount, 3);
 });
 
 test('refuses to start a second helper when the OS already has a mount at the target path', async (t) => {

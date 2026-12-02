@@ -1,3 +1,10 @@
+## TerraDrive 0.2.15 — recover stale macFUSE mounts and retry busy devices
+
+- macOS mount retries now detect orphaned macFUSE mounts at the exact TerraDrive account path, force-detach only that stale mount, wait for the OS mount table to release it, and then retry. A transient macFUSE “Resource busy” startup failure gets bounded automatic retries instead of requiring a Mac restart.
+- Explicit unmount now verifies macFUSE released the path and attempts a targeted force-unmount if the helper exits but the OS mount remains. It reports a clear error if the mount still cannot be released.
+- When macFUSE is already detected, mount-error notices no longer show a misleading “Set up macFUSE” action.
+- Regression coverage simulates stale mount cleanup and repeated busy-device failures followed by a successful mount. CI builds all installer targets; this sandbox cannot validate a live macOS FUSE mount on physical hardware.
+
 ## TerraDrive 0.2.14 — retry temporary TeraBox disconnects and explain the 4GB limit
 
 - The TeraBox backend now retries transient GET connection resets/EOFs with bounded exponential backoff. Mount startup also retries one time after a transient connection failure, and an unexpected post-mount network exit gets a small, bounded recovery attempt on both Windows and macOS.
