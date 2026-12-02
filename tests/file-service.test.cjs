@@ -26,6 +26,15 @@ test('lists live entries and supports safe folder, upload, download, rename, mov
     await fs.writeFile(path.join(f.local, 'upload.txt'), 'upload data');
     const uploaded = await f.service.upload('account-1', 'Folder A', [path.join(f.local, 'upload.txt')]);
     assert.deepEqual(uploaded.names, ['upload.txt']);
+    const copied = await f.service.copy('account-1', 'Folder A/upload.txt', '');
+    assert.equal(copied.path, 'upload.txt');
+    assert.equal(await fs.readFile(path.join(f.root, 'upload.txt'), 'utf8'), 'upload data');
+    const duplicate = await f.service.copy('account-1', 'Folder A/upload.txt', 'Folder A');
+    assert.equal(duplicate.path, 'Folder A/upload (copy).txt');
+    await f.service.createFolder('account-1', '', 'Folder B');
+    const copiedFolder = await f.service.copy('account-1', 'Folder A', 'Folder B');
+    assert.equal(copiedFolder.path, 'Folder B/Folder A');
+    assert.equal(await fs.readFile(path.join(f.root, 'Folder B', 'Folder A', 'upload.txt'), 'utf8'), 'upload data');
 
     const downloaded = path.join(f.local, 'download.txt');
     await f.service.download('account-1', 'Folder A/upload.txt', downloaded);
@@ -36,6 +45,24 @@ test('lists live entries and supports safe folder, upload, download, rename, mov
     assert.equal(await fs.readFile(path.join(f.root, 'renamed.txt'), 'utf8'), 'upload data');
     await f.service.remove('account-1', 'renamed.txt');
     await assert.rejects(fs.access(path.join(f.root, 'renamed.txt')));
+  } finally { await f.cleanup(); }
+});
+
+test('blocks oversize upload batches before any files reach the mounted drive', async () => {
+  const f = await fixture();
+  try {
+    await fs.writeFile(path.join(f.local, 'small.txt'), 'safe');
+    await fs.writeFile(path.join(f.local, 'boundary.bin'), '12345678');
+    await fs.writeFile(path.join(f.local, 'large.bin'), '123456789');
+    const guarded = new MountedFiles({ store: { get: async () => ({ id: 'account-1', mountPath: f.root }) }, isMounted: () => true, maxUploadBytes: 8 });
+    await guarded.upload('account-1', '', [path.join(f.local, 'boundary.bin')]);
+    assert.equal(await fs.readFile(path.join(f.root, 'boundary.bin'), 'utf8'), '12345678', 'a file exactly at the limit remains allowed');
+    await assert.rejects(guarded.upload('account-1', '', [path.join(f.local, 'small.txt'), path.join(f.local, 'large.bin')]), /exceeds TerraDrive’s 4 GiB per-file safety limit.*blocked before sending/i);
+    assert.deepEqual(await fs.readdir(f.root), ['boundary.bin'], 'preflight must reject the whole batch before writing any selected file');
+    await fs.writeFile(path.join(f.root, 'oversized-existing.bin'), '123456789');
+    await fs.mkdir(path.join(f.root, 'destination'));
+    await assert.rejects(guarded.copy('account-1', 'oversized-existing.bin', 'destination'), /exceeds TerraDrive’s 4 GiB per-file safety limit.*blocked before writing/i);
+    await assert.rejects(fs.access(path.join(f.root, 'destination', 'oversized-existing.bin')));
   } finally { await f.cleanup(); }
 });
 

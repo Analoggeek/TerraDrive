@@ -1,6 +1,8 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
+const MAX_UPLOAD_BYTES = 4 * 1024 ** 3;
+
 function cleanRelativePath(value) {
   if (value == null || value === '') return [];
   if (typeof value !== 'string' || value.includes('\0') || path.isAbsolute(value)) {
@@ -21,10 +23,11 @@ function cleanName(value) {
 }
 
 class MountedFiles {
-  constructor({ store, isMounted, platform = process.platform }) {
+  constructor({ store, isMounted, platform = process.platform, maxUploadBytes = MAX_UPLOAD_BYTES }) {
     this.store = store;
     this.isMounted = isMounted;
     this.platform = platform;
+    this.maxUploadBytes = maxUploadBytes;
   }
 
   async accountRoot(accountId) {
@@ -112,15 +115,69 @@ class MountedFiles {
 
   async upload(accountId, relativePath, localPaths) {
     const { target } = await this.resolve(accountId, relativePath);
-    const added = [];
+    if (!Array.isArray(localPaths) || localPaths.length === 0) return { names: [] };
+    const planned = [];
+    const names = new Set();
     for (const localPath of localPaths) {
+      const source = await fs.lstat(localPath);
+      if (!source.isFile()) throw new Error('Choose regular files to upload; folders and symbolic links are not supported here.');
       const name = cleanName(path.basename(localPath));
+      if (names.has(name.toLowerCase())) throw new Error('The selection contains duplicate file names. Upload one copy at a time or rename the files first.');
+      names.add(name.toLowerCase());
+      if (source.size > this.maxUploadBytes) {
+        throw new Error('This file exceeds TerraDrive’s 4 GiB per-file safety limit. The upload was blocked before sending; split the file into smaller parts and retry.');
+      }
       const destination = path.join(target, name);
       await this.ensureMissing(destination);
-      await fs.copyFile(localPath, destination, fs.constants.COPYFILE_EXCL);
-      added.push(name);
+      planned.push({ localPath, destination, name });
+    }
+    const added = [];
+    for (const item of planned) {
+      await this.ensureMissing(item.destination);
+      await fs.copyFile(item.localPath, item.destination, fs.constants.COPYFILE_EXCL);
+      added.push(item.name);
     }
     return { names: added };
+  }
+
+  async copy(accountId, relativePath, destinationFolder = '') {
+    const source = await this.resolve(accountId, relativePath, { allowRoot: false });
+    const destination = await this.resolve(accountId, destinationFolder);
+    const sourceStats = await fs.lstat(source.target);
+    const originalName = path.basename(source.target);
+    if (destination.target === source.target || destination.target.startsWith(`${source.target}${path.sep}`)) {
+      throw new Error('A folder cannot be copied into itself.');
+    }
+    await this.assertCopySize(source.target);
+    const name = await this.uniqueCopyName(destination.target, originalName, sourceStats.isDirectory());
+    const target = path.join(destination.target, name);
+    await fs.cp(source.target, target, { recursive: true, errorOnExist: true, force: false });
+    return { path: path.posix.join(...cleanRelativePath(destinationFolder), name) };
+  }
+
+  async uniqueCopyName(directory, originalName, isDirectory) {
+    try { await fs.lstat(path.join(directory, originalName)); }
+    catch (error) { if (error.code === 'ENOENT') return originalName; throw error; }
+    const extension = isDirectory ? '' : path.extname(originalName);
+    const stem = isDirectory ? originalName : originalName.slice(0, originalName.length - extension.length);
+    for (let number = 1; number <= 999; number += 1) {
+      const suffix = number === 1 ? ' (copy)' : ` (copy ${number})`;
+      const candidate = `${stem}${suffix}${extension}`;
+      try { await fs.lstat(path.join(directory, candidate)); }
+      catch (error) { if (error.code === 'ENOENT') return candidate; throw error; }
+    }
+    throw new Error('Could not choose a free name for the copy.');
+  }
+
+  async assertCopySize(sourcePath) {
+    const stats = await fs.lstat(sourcePath);
+    if (stats.isSymbolicLink()) throw new Error('Symbolic links are not supported inside a TerraDrive mount.');
+    if (stats.isFile()) {
+      if (stats.size > this.maxUploadBytes) throw new Error('This file exceeds TerraDrive’s 4 GiB per-file safety limit. The copy was blocked before writing; split the file into smaller parts and retry.');
+      return;
+    }
+    if (!stats.isDirectory()) throw new Error('This item cannot be copied.');
+    for (const entry of await fs.readdir(sourcePath)) await this.assertCopySize(path.join(sourcePath, entry));
   }
 
   async download(accountId, relativePath, destinationPath) {
@@ -141,4 +198,4 @@ class MountedFiles {
   }
 }
 
-module.exports = { MountedFiles, cleanName, cleanRelativePath };
+module.exports = { MountedFiles, cleanName, cleanRelativePath, MAX_UPLOAD_BYTES };

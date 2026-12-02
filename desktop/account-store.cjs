@@ -2,6 +2,15 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { safeStorage } = require('electron');
 
+function cleanDisplayName(value, fallback = '') {
+  if (typeof value !== 'string') value = fallback;
+  const name = value.trim();
+  if (!name || name.length > 64 || [...name].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) {
+    throw new Error('Drive name must be 1–64 characters without control characters.');
+  }
+  return name;
+}
+
 class AccountStore {
   constructor(userDataPath) {
     this.filePath = path.join(userDataPath, 'drive-accounts.v1.json');
@@ -39,7 +48,13 @@ class AccountStore {
 
   async list() {
     const accounts = await this.readAll();
-    return accounts.map(({ encryptedSession, ...safe }) => safe);
+    return accounts.map(({ encryptedSession, ...safe }) => ({
+      provider: 'terabox',
+      authenticationType: 'manual-session',
+      connectionStatus: 'connected',
+      mountEnabled: true,
+      ...safe,
+    }));
   }
 
   async get(accountId) {
@@ -59,14 +74,29 @@ class AccountStore {
     }
   }
 
-  async add({ id, email, mountPath, quota, sessionCookie }) {
+  async add({ id, email = '', displayName, mountPath, quota, sessionCookie, authenticationType = 'manual-session' }) {
     this.assertEncryptedStorage();
     const accounts = await this.readAll();
-    if (accounts.some((item) => item.email.toLowerCase() === email.toLowerCase())) {
+    const normalizedEmail = typeof email === 'string' ? email.trim() : '';
+    if (normalizedEmail && accounts.some((item) => item.email && item.email.toLowerCase() === normalizedEmail.toLowerCase())) {
       throw new Error('That email already has a saved drive. Remove it before reconnecting.');
     }
+    if (typeof sessionCookie !== 'string' || !sessionCookie) throw new Error('A verified TeraBox credential is required.');
     const encryptedSession = safeStorage.encryptString(sessionCookie).toString('base64');
-    const record = { id, email, mountPath, quota, encryptedSession, createdAt: new Date().toISOString() };
+    const record = {
+      id,
+      email: normalizedEmail,
+      displayName: cleanDisplayName(displayName, normalizedEmail.slice(0, 64) || 'TeraBox account'),
+      provider: 'terabox',
+      authenticationType,
+      connectionStatus: 'connected',
+      mountEnabled: true,
+      mountPath,
+      quota,
+      encryptedSession,
+      createdAt: new Date().toISOString(),
+      lastVerifiedAt: new Date().toISOString(),
+    };
     await this.writeAll([...accounts, record]);
     const { encryptedSession: _secret, ...safe } = record;
     return safe;
@@ -95,6 +125,17 @@ class AccountStore {
     return safe;
   }
 
+  async updateDisplayName(accountId, displayName) {
+    const name = cleanDisplayName(displayName);
+    const accounts = await this.readAll();
+    const index = accounts.findIndex((item) => item.id === accountId);
+    if (index < 0) throw new Error('Drive account not found.');
+    accounts[index] = { ...accounts[index], displayName: name };
+    await this.writeAll(accounts);
+    const { encryptedSession: _secret, ...safe } = accounts[index];
+    return safe;
+  }
+
   async remove(accountId) {
     const accounts = await this.readAll();
     const next = accounts.filter((item) => item.id !== accountId);
@@ -103,4 +144,4 @@ class AccountStore {
   }
 }
 
-module.exports = { AccountStore };
+module.exports = { AccountStore, cleanDisplayName };

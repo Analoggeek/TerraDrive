@@ -2,6 +2,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { normalizeSession, parseQuota, parseMountRecords, parseMountedPaths } = require('../desktop/rclone-controller.cjs');
 
+test('allocates the highest available Windows drive letters without replacing assigned letters', () => {
+  const { RcloneController } = require('../desktop/rclone-controller.cjs');
+  const controller = new RcloneController({ store: {}, resourcesPath: '', appPath: '', platform: 'win32' });
+  assert.equal(controller.defaultMountPath('', 'first', []), 'Z:');
+  assert.equal(controller.defaultMountPath('', 'second', [{ mountPath: 'Z:' }]), 'Y:');
+  assert.equal(controller.defaultMountPath('', 'third', [{ mountPath: 'Z:' }, { mountPath: 'Y:' }]), 'X:');
+});
+
 test('accepts an NDUS value or extracts it from a browser cookie string', () => {
   assert.equal(normalizeSession('opaque-session-value'), 'opaque-session-value');
   assert.equal(normalizeSession('ndus=opaque-session-value'), 'opaque-session-value');
@@ -167,6 +175,30 @@ test('keeps automatic post-mount recovery bounded until a manual retry or health
   assert.equal(controller.mountRecoveryAttempts.get(account.id), 1, 'automatic success must not erase the retry budget');
   await controller.mountAccount(account.id);
   assert.equal(controller.mountRecoveryAttempts.has(account.id), false, 'a deliberate user retry starts a new recovery budget');
+});
+
+test('renames a mounted drive safely and remounts it with the chosen display name', async () => {
+  const { RcloneController } = require('../desktop/rclone-controller.cjs');
+  let mounted = true;
+  let updatedName = '';
+  const account = { id: 'account-renamed', email: 'same@example.com', displayName: 'same@example.com', mountPath: '/home/test/TerraDrive/same' };
+  const controller = new RcloneController({
+    store: {
+      get: async () => account,
+      updateDisplayName: async (_id, name) => { updatedName = name; return { ...account, displayName: name }; },
+    },
+    resourcesPath: '',
+    appPath: '',
+  });
+  controller.isAccountMounted = () => mounted;
+  controller.unmountAccount = async () => { mounted = false; return { mounted: false }; };
+  controller.mountAccount = async () => { mounted = true; return { mounted: true, mountPath: account.mountPath }; };
+  const result = await controller.setAccountDisplayName(account.id, 'Work Drive');
+  assert.equal(updatedName, 'Work Drive');
+  assert.equal(result.account.displayName, 'Work Drive');
+  assert.equal(result.account.mounted, true, 'renaming should remount a drive that was already mounted');
+  assert.equal(result.warning, null);
+  await assert.rejects(controller.setAccountDisplayName(account.id, 'bad\nname'), /without control characters/i);
 });
 
 test('detaches an orphaned macFUSE mount at the account path before mounting again', async (t) => {
@@ -484,7 +516,7 @@ test('sets a useful macOS volume name so the mounted drive is recognizable in Fi
   const { RcloneController } = require('../desktop/rclone-controller.cjs');
   const appPath = await fs.mkdtemp(path.join(os.tmpdir(), 'terradrive-finder-volume-test-'));
   t.after(() => fs.rm(appPath, { recursive: true, force: true }));
-  const account = { id: 'account-finder-volume', email: 'finder@example.com', mountPath: path.join(appPath, 'drive') };
+  const account = { id: 'account-finder-volume', email: 'finder@example.com', displayName: 'Work Cloud', mountPath: path.join(appPath, 'drive') };
   let mountIsActive = false;
   let mountArgs;
   const controller = new RcloneController({
@@ -515,7 +547,7 @@ test('sets a useful macOS volume name so the mounted drive is recognizable in Fi
   assert.equal(result.mounted, true);
   const volumeNameIndex = mountArgs.indexOf('--volname');
   assert.notEqual(volumeNameIndex, -1, 'rclone should receive a Finder volume label');
-  assert.equal(mountArgs[volumeNameIndex + 1], 'TeraBox - finder@example.com');
+  assert.equal(mountArgs[volumeNameIndex + 1], 'TerraDrive - Work Cloud');
 });
 
 test('reports captured macOS driver failure instead of leaving a brief false mount', async (t) => {
@@ -563,4 +595,53 @@ test('parses JSON quota and rclone human-readable quota output', () => {
     usedBytes: 2684354560,
   });
   assert.equal(parseQuota('quota unavailable'), null);
+});
+
+test('respects disabled auto-mount and auto-reconnect preferences', async () => {
+  const { RcloneController } = require('../desktop/rclone-controller.cjs');
+  let mountCount = 0;
+  const controller = new RcloneController({
+    store: { list: async () => [{ id: 'saved', mountPath: '/mnt/saved', mountEnabled: true }] },
+    resourcesPath: '',
+    appPath: '',
+    autoReconnect: false,
+  });
+  controller.mountAccount = async () => { mountCount += 1; };
+  controller.processInspector = async () => false;
+  controller.mountPointInspector = async () => false;
+  controller.getBinaryPath = () => '/fake/rclone';
+  await controller.restoreSavedMounts({ mountMissing: false });
+  controller.schedulePostMountRecovery('saved');
+  assert.equal(mountCount, 0);
+  assert.equal(controller.mountRecoveryAttempts.has('saved'), false);
+});
+
+test('adds verified web-session accounts without inventing an email and rejects duplicate credentials', async () => {
+  const { RcloneController } = require('../desktop/rclone-controller.cjs');
+  const records = [];
+  const secrets = new Map();
+  const store = {
+    list: async () => records.map(({ sessionCookie: _secret, ...account }) => account),
+    getSession: async (id) => secrets.get(id),
+    add: async (record) => {
+      const { sessionCookie, ...account } = record;
+      secrets.set(account.id, sessionCookie);
+      records.push({ ...account, sessionCookie });
+      return account;
+    },
+  };
+  const controller = new RcloneController({ store, resourcesPath: '', appPath: '' });
+  controller.verifySession = async () => ({ totalBytes: 100, usedBytes: 20 });
+  controller.defaultMountPath = (_email, id) => `/mount/${id}`;
+  controller.mountAccount = async () => ({ mounted: true });
+
+  const first = await controller.addAccount({ accountId: 'acct-one', displayName: 'Personal Cloud', sessionCookie: 'private-session', authenticationType: 'terabox-web-session-cookie' });
+  assert.equal(first.account.email, '');
+  assert.equal(first.account.id, 'acct-one');
+  assert.equal(first.account.authenticationType, 'terabox-web-session-cookie');
+  assert.equal(first.account.quota.totalBytes, 100);
+  await assert.rejects(controller.addAccount({ accountId: 'acct-two', sessionCookie: 'private-session' }), /already connected/i);
+  const second = await controller.addAccount({ accountId: 'acct-two', sessionCookie: 'another-private-session' });
+  assert.equal(second.account.id, 'acct-two');
+  assert.equal(records.length, 2);
 });

@@ -1,4 +1,5 @@
-const { app, BrowserWindow, Menu, Notification, Tray, nativeImage, dialog, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, Menu, Notification, Tray, nativeImage, dialog, ipcMain, shell, session } = require('electron');
+const { randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const { createWriteStream } = require('node:fs');
 const { Readable, Transform } = require('node:stream');
@@ -7,6 +8,7 @@ const path = require('node:path');
 const { AccountStore } = require('./account-store.cjs');
 const { MountedFiles } = require('./file-service.cjs');
 const { RcloneController } = require('./rclone-controller.cjs');
+const { LOGIN_URL, isApprovedTeraboxUrl, isUsableNdusCookie } = require('./terabox-auth.cjs');
 
 const devUrl = process.env.VITE_DEV_SERVER_URL;
 let driveController;
@@ -23,7 +25,7 @@ else app.on('second-instance', () => {
   mainWindow.show();
   mainWindow.focus();
 });
-const defaultPreferences = { launchAtLogin: false, notifications: true };
+const defaultPreferences = { launchAtLogin: false, notifications: true, autoMountAccounts: true, autoReconnect: true, defaultMountLocation: '' };
 const startInBackground = process.argv.includes('--background');
 
 async function applyLoginBehavior(enabled) {
@@ -68,11 +70,18 @@ async function writePreferences(value) {
   const next = {
     launchAtLogin: Boolean(value?.launchAtLogin),
     notifications: value?.notifications !== false,
+    autoMountAccounts: value?.autoMountAccounts !== false,
+    autoReconnect: value?.autoReconnect !== false,
+    defaultMountLocation: typeof value?.defaultMountLocation === 'string' ? value.defaultMountLocation : '',
   };
   await fs.mkdir(path.dirname(preferencesPath), { recursive: true });
   await fs.writeFile(preferencesPath, JSON.stringify(next, null, 2), { mode: 0o600 });
   if (process.platform !== 'win32') await fs.chmod(preferencesPath, 0o600);
   await applyLoginBehavior(next.launchAtLogin);
+  if (driveController) {
+    driveController.autoReconnect = next.autoReconnect;
+    driveController.mountBasePath = next.defaultMountLocation;
+  }
   return next;
 }
 
@@ -254,16 +263,144 @@ ipcMain.handle('app:info', () => ({
   mountDriver: process.platform === 'darwin' ? 'macFUSE' : process.platform === 'win32' ? 'WinFsp' : 'FUSE 3',
   driverInstalled: driveController.mountDriverStatus(),
 }));
+ipcMain.handle('system:choose-mount-location', async (event) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('This mount-location request is not authorized.');
+  if (process.platform === 'win32') throw new Error('Windows mounts use an available drive letter, not a folder location.');
+  if (!mainWindow) throw new Error('The TerraDrive window is not available.');
+  const result = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory', 'createDirectory'] });
+  if (result.canceled || !result.filePaths[0]) return null;
+  const preferences = await readPreferences();
+  const next = await writePreferences({ ...preferences, defaultMountLocation: result.filePaths[0] });
+  return next.defaultMountLocation;
+});
 ipcMain.handle('system:open-setup', (_event, driver) => {
   const url = driver === 'macFUSE' ? 'https://macfuse.github.io/'
     : driver === 'WinFsp' ? 'https://winfsp.dev/'
       : 'https://github.com/libfuse/libfuse';
   return shell.openExternal(url);
 });
+async function linkTeraboxWithWebSession() {
+  if (!mainWindow || mainWindow.isDestroyed()) throw new Error('Open TerraDrive before linking an account.');
+  const consent = await dialog.showMessageBox(mainWindow, {
+    type: 'warning',
+    title: 'Link TeraBox using a web session?',
+    message: 'Official OAuth and QR authorization are not configured in this TerraDrive build.',
+    detail: 'Continue only if you consent to TerraDrive reading the specific NDUS authentication cookie from this isolated TeraBox login window. TerraDrive never reads passwords or OTPs and validates the cookie with its existing TeraBox provider before saving it encrypted. This compatibility method is unofficial and may stop working if TeraBox changes or disallows it.',
+    buttons: ['Continue to TeraBox', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+  });
+  if (consent.response !== 0) throw new Error('Login cancelled.');
+
+  const accountId = randomUUID();
+  const partition = `persist:terradrive-terabox-account-${accountId}`;
+  const authSession = session.fromPartition(partition);
+  const loginWindow = new BrowserWindow({
+    width: 980,
+    height: 760,
+    minWidth: 720,
+    minHeight: 560,
+    title: 'Connect Your TeraBox Account',
+    parent: mainWindow,
+    show: false,
+    webPreferences: {
+      partition,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webviewTag: false,
+      devTools: false,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+    },
+  });
+  loginWindow.once('ready-to-show', () => loginWindow.show());
+  loginWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  const restrictNavigation = (event, target) => { if (!isApprovedTeraboxUrl(target)) event.preventDefault(); };
+  loginWindow.webContents.on('will-navigate', restrictNavigation);
+  loginWindow.webContents.on('will-redirect', restrictNavigation);
+  loginWindow.webContents.on('will-frame-navigate', (event, details) => { if (!isApprovedTeraboxUrl(details.url)) event.preventDefault(); });
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let validating = false;
+    const cleanup = async () => {
+      clearTimeout(timer);
+      authSession.cookies.removeListener('changed', onCookieChanged);
+      try { await authSession.clearStorageData(); } catch { /* The isolated partition is disposable after this login attempt. */ }
+      if (!loginWindow.isDestroyed()) loginWindow.close();
+    };
+    const finish = async (error, value) => {
+      if (settled) return;
+      settled = true;
+      await cleanup();
+      if (error) reject(error);
+      else resolve(value);
+    };
+    const onCookieChanged = (_event, cookie, _cause, removed) => {
+      if (removed || validating || !isUsableNdusCookie(cookie)) return;
+      validating = true;
+      void (async () => {
+        try {
+          const result = await driveController.addAccount({
+            accountId,
+            authenticationType: 'terabox-web-session-cookie',
+            displayName: 'TeraBox account',
+            sessionCookie: cookie.value,
+          });
+          if (process.platform === 'darwin' && result.account.mounted) {
+            const finderError = await shell.openPath(result.account.mountPath);
+            if (finderError) result.warning = [result.warning, `Drive mounted, but Finder could not open it automatically: ${finderError}.`].filter(Boolean).join(' ');
+          }
+          await finish(null, result);
+        } catch (error) {
+          validating = false;
+          if (!loginWindow.isDestroyed()) {
+            await dialog.showMessageBox(loginWindow, {
+              type: 'error',
+              title: 'TeraBox authentication was not validated',
+              message: error instanceof Error && /already connected/i.test(error.message)
+                ? 'This TeraBox account is already connected.'
+                : 'Authentication method is not compatible. Please try QR login or an officially supported authorization method.',
+              detail: 'No account was saved. TerraDrive only marks an account connected after the existing TeraBox provider validates the credential.',
+              buttons: ['OK'],
+              noLink: true,
+            });
+          }
+        }
+      })();
+    };
+    authSession.cookies.on('changed', onCookieChanged);
+    const timer = setTimeout(() => { void finish(new Error('TeraBox login timed out. Check your network and try again.')); }, 8 * 60 * 1000);
+    loginWindow.on('close', (event) => {
+      if (validating && !settled) { event.preventDefault(); return; }
+      if (!settled) void finish(new Error('Login cancelled.'));
+    });
+    loginWindow.once('closed', () => { if (!settled) void finish(new Error('Login cancelled.')); });
+    loginWindow.loadURL(LOGIN_URL).catch((error) => { void finish(new Error(`Could not open TeraBox login: ${error.message}`)); });
+  });
+}
+
+ipcMain.handle('accounts:link-terabox', async (event) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('This account-link request is not authorized.');
+  try {
+    const result = await linkTeraboxWithWebSession();
+    await setTrayMenu();
+    return result;
+  } finally { await setTrayMenu(); }
+});
 ipcMain.handle('accounts:list', async () => driveController.listAccounts());
 ipcMain.handle('accounts:refresh-quota', async (_event, accountId) => driveController.refreshQuota(accountId));
+ipcMain.handle('accounts:set-display-name', async (_event, accountId, displayName) => {
+  try {
+    const result = await driveController.setAccountDisplayName(accountId, displayName);
+    if (process.platform === 'darwin' && result.account.mounted) await shell.openPath(result.account.mountPath);
+    return result;
+  } finally { await setTrayMenu(); }
+});
 ipcMain.handle('accounts:add', async (_event, payload) => {
-  const result = await driveController.addAccount(payload);
+  const result = await driveController.addAccount({ email: payload?.email, sessionCookie: payload?.sessionCookie, displayName: payload?.displayName });
   if (process.platform === 'darwin' && result.account.mounted) {
     const finderError = await shell.openPath(result.account.mountPath);
     if (finderError) result.warning = [result.warning, `Drive mounted, but Finder could not open it automatically: ${finderError}. Use Show in Finder in Accounts & drives.`].filter(Boolean).join(' ');
@@ -294,6 +431,7 @@ ipcMain.handle('files:list', (_event, accountId, relativePath) => fileService.li
 ipcMain.handle('files:create-folder', (_event, accountId, relativePath, name) => fileService.createFolder(accountId, relativePath, name));
 ipcMain.handle('files:rename', (_event, accountId, relativePath, name) => fileService.rename(accountId, relativePath, name));
 ipcMain.handle('files:move', (_event, accountId, relativePath, destination) => fileService.move(accountId, relativePath, destination));
+ipcMain.handle('files:copy', (_event, accountId, relativePath, destination) => fileService.copy(accountId, relativePath, destination));
 ipcMain.handle('files:remove', (_event, accountId, relativePath) => fileService.remove(accountId, relativePath));
 ipcMain.handle('files:reveal', async (_event, accountId) => {
   const account = await driveController.store.get(accountId);
@@ -339,9 +477,11 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   installMenu();
   installTray();
   const preferences = await readPreferences();
+  driveController.autoReconnect = preferences.autoReconnect;
+  driveController.mountBasePath = preferences.defaultMountLocation;
   createWindow({ show: !startInBackground });
   await applyLoginBehavior(preferences.launchAtLogin);
-  driveController.restoreSavedMounts().catch(() => undefined).finally(() => void setTrayMenu());
+  driveController.restoreSavedMounts({ mountMissing: preferences.autoMountAccounts }).catch(() => undefined).finally(() => void setTrayMenu());
   app.on('activate', () => showMainWindow());
 });
 

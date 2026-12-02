@@ -176,6 +176,16 @@ public final class TerraMobilePlugin extends Plugin {
         } catch (Exception exception) { reject(call, "Could not change this account's Files visibility."); }
     }
 
+    @PluginMethod public void setDisplayName(PluginCall call) {
+        String id = call.getString("accountId", "");
+        String displayName = call.getString("displayName", "");
+        try {
+            store.setDisplayName(id, displayName);
+            TerraDocumentsProvider.notifyRoots(getContext());
+            call.resolve();
+        } catch (Exception exception) { reject(call, exception.getMessage()); }
+    }
+
     @PluginMethod public void openFiles(PluginCall call) {
         try {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);

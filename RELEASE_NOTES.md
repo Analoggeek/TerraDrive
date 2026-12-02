@@ -1,3 +1,11 @@
+## TerraDrive 0.2.20 — in-app desktop account linking and file controls
+
+- Added **Preferences → Cloud Accounts** with linked-account status, manage/disconnect shortcuts, a configurable default desktop mount folder, automatic mount-on-startup, and bounded transient-network reconnect preferences. Windows now allocates available drive letters from Z downward without replacing occupied letters.
+- Added a desktop-only, explicitly consented TeraBox web-session compatibility flow. It opens the genuine TeraBox site in a per-attempt isolated Electron session, reads only the secure `ndus` cookie there, validates it with the existing TeraBox/rclone backend, then stores the credential in OS-encrypted storage. The existing manual session-entry feature is retained.
+- Official OAuth and QR login are not configured. The web-session flow has not been validated against a live TeraBox account and may be incompatible or disallowed by TeraBox. Android does not have a supported OAuth/QR callback; its existing manual session flow remains.
+- Added account display names, desktop file copy, and local 4 GiB safety checks for desktop upload batches/copies and Android staged uploads/copies. Android remains a Storage Access Framework DocumentsProvider, not a conventional mounted volume.
+- Automated Node tests and the desktop production build pass. Android Gradle and physical-platform/live-account testing were not run in the release sandbox.
+
 ## TerraDrive 0.2.19 — handle TeraBox symbolic links on Windows
 
 - Fixed the Windows mount failure shown in the user’s log: the TeraBox backend reported `symlinks not supported without the --links flag`, which caused rclone to exit before WinFsp could establish a stable drive. Windows mount commands now include rclone’s `--links` compatibility flag, so link entries are represented through rclone’s supported link-file behavior instead of aborting the mount.

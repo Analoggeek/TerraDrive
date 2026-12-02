@@ -140,7 +140,7 @@ function parseQuota(text) {
 }
 
 class RcloneController {
-  constructor({ store, resourcesPath, appPath, platform = process.platform, arch = process.arch, processInspector = inspectRcloneProcess, mountPointInspector = inspectMountedPath, macFuseMountInspector = inspectMacFuseMount, forceUnmountMountPoint = (mountPath) => execFileAsync('/sbin/umount', ['-f', mountPath], { encoding: 'utf8', timeout: 8000 }), terminateProcess = (pid) => process.kill(pid, 'SIGTERM'), spawnProcess = spawn, retryDelay = delay, mountStableMs = 900 }) {
+  constructor({ store, resourcesPath, appPath, platform = process.platform, arch = process.arch, processInspector = inspectRcloneProcess, mountPointInspector = inspectMountedPath, macFuseMountInspector = inspectMacFuseMount, forceUnmountMountPoint = (mountPath) => execFileAsync('/sbin/umount', ['-f', mountPath], { encoding: 'utf8', timeout: 8000 }), terminateProcess = (pid) => process.kill(pid, 'SIGTERM'), spawnProcess = spawn, retryDelay = delay, mountStableMs = 900, autoReconnect = true, mountBasePath = '' }) {
     this.store = store;
     this.resourcesPath = resourcesPath;
     this.appPath = appPath;
@@ -154,6 +154,8 @@ class RcloneController {
     this.spawnProcess = spawnProcess;
     this.retryDelay = retryDelay;
     this.mountStableMs = mountStableMs;
+    this.autoReconnect = autoReconnect;
+    this.mountBasePath = mountBasePath;
     this.registryPath = path.join(appPath, 'mount-processes.v1.json');
     this.mounts = new Map();
     this.mountWarnings = new Map();
@@ -221,14 +223,15 @@ class RcloneController {
   defaultMountPath(email, id, accounts) {
     if (this.platform === 'win32') {
       const used = new Set(accounts.map((account) => account.mountPath.toUpperCase()));
-      for (const letter of ['T', 'U', 'V', 'W', 'X', 'Y', 'Z']) {
+      for (const letter of 'ZYXWVUTSRQPONMLKJIHGFED') {
         const drive = `${letter}:`;
         if (!used.has(drive) && !fsSync.existsSync(`${drive}\\`)) return drive;
       }
       throw new Error('No free drive letters remain (T: to Z:). Unmount a drive or free a letter in Windows.');
     }
-    const slug = email.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 36) || 'account';
-    return path.join(os.homedir(), 'TerraDrive', `${slug}-${id.slice(0, 6)}`);
+    const slug = (email || 'account').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 36) || 'account';
+    const basePath = this.mountBasePath ? path.resolve(this.mountBasePath) : path.join(os.homedir(), 'TerraDrive');
+    return path.join(basePath, `${slug}-${id.slice(0, 12)}`);
   }
 
   async writeTemporaryConfig(accountId, sessionCookie) {
@@ -279,20 +282,28 @@ class RcloneController {
     }
   }
 
-  async addAccount({ email: inputEmail, sessionCookie }) {
+  async addAccount({ email: inputEmail = '', displayName, sessionCookie, accountId, authenticationType = 'manual-session' }) {
     const email = typeof inputEmail === 'string' ? inputEmail.trim() : '';
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
-      throw new Error('Enter the email address used for this TeraBox account.');
+    if (email && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254)) {
+      throw new Error('Enter a valid email address or leave it blank when TeraBox does not provide one.');
     }
     const accounts = await this.store.list();
-    if (accounts.some((account) => account.email.toLowerCase() === email.toLowerCase())) {
+    if (email && accounts.some((account) => account.email && account.email.toLowerCase() === email.toLowerCase())) {
       throw new Error('That email already has a drive. Remove it before reconnecting.');
     }
     const token = normalizeSession(sessionCookie);
-    const id = randomUUID();
+    for (const existing of accounts) {
+      try {
+        if (await this.store.getSession(existing.id) === token) throw new Error('This TeraBox account is already connected.');
+      } catch (error) {
+        if (error.message === 'This TeraBox account is already connected.') throw error;
+      }
+    }
+    const id = accountId || randomUUID();
+    if (accounts.some((account) => account.id === id)) throw new Error('This account is already connected.');
     const quota = await this.verifySession(id, token);
     const mountPath = this.defaultMountPath(email, id, accounts);
-    const account = await this.store.add({ id, email, mountPath, quota, sessionCookie: token });
+    const account = await this.store.add({ id, email, displayName, mountPath, quota, sessionCookie: token, authenticationType });
     let mounted = false;
     let warning = null;
     try {
@@ -300,6 +311,29 @@ class RcloneController {
       mounted = true;
     } catch (error) {
       warning = error.message;
+    }
+    return { account: { ...account, mounted }, warning };
+  }
+
+  async setAccountDisplayName(accountId, inputName) {
+    const displayName = typeof inputName === 'string' ? inputName.trim() : '';
+    if (!displayName || displayName.length > 64 || [...displayName].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) {
+      throw new Error('Drive name must be 1–64 characters without control characters.');
+    }
+    const wasMounted = this.isAccountMounted(accountId);
+    if (wasMounted) await this.unmountAccount(accountId);
+    let account;
+    try {
+      account = await this.store.updateDisplayName(accountId, displayName);
+    } catch (error) {
+      if (wasMounted) await this.mountAccount(accountId).catch(() => undefined);
+      throw error;
+    }
+    let mounted = false;
+    let warning = null;
+    if (wasMounted) {
+      try { await this.mountAccount(accountId); mounted = true; }
+      catch (error) { warning = error instanceof Error ? error.message : 'The drive name was saved, but the drive could not be remounted.'; }
     }
     return { account: { ...account, mounted }, warning };
   }
@@ -463,6 +497,7 @@ class RcloneController {
   }
 
   schedulePostMountRecovery(accountId) {
+    if (!this.autoReconnect) return;
     const attempt = this.mountRecoveryAttempts.get(accountId) ?? 0;
     if (attempt >= 2) return;
     this.mountRecoveryAttempts.set(accountId, attempt + 1);
@@ -519,7 +554,7 @@ class RcloneController {
       '--log-level', 'INFO',
     ];
     if (this.platform === 'win32') args.push('--links');
-    if (this.platform === 'win32' || this.platform === 'darwin') args.push('--volname', `TeraBox - ${account.email}`);
+    if (this.platform === 'win32' || this.platform === 'darwin') args.push('--volname', `TerraDrive - ${account.displayName || account.email}`);
 
     const logPath = path.join(this.appPath, 'logs', `mount-${accountId}.log`);
     await fs.mkdir(path.dirname(logPath), { recursive: true, mode: 0o700 });
@@ -751,7 +786,7 @@ class RcloneController {
     }
   }
 
-  async restoreSavedMounts() {
+  async restoreSavedMounts({ mountMissing = true } = {}) {
     const accounts = await this.store.list();
     const registry = await this.readProcessRegistry();
     let binaryPath = null;
@@ -774,8 +809,9 @@ class RcloneController {
         await this.forgetMountProcess(account.id, saved.pid).catch(() => undefined);
       }
     }
+    if (!mountMissing) return;
     for (const account of accounts) {
-      if (this.isAccountMounted(account.id)) continue;
+      if (this.isAccountMounted(account.id) || account.mountEnabled === false) continue;
       try { await this.mountAccount(account.id); } catch { /* Report as unmounted in the UI; never log tokens. */ }
     }
   }
