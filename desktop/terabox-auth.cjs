@@ -12,10 +12,21 @@ function isApprovedTeraboxUrl(value) {
   } catch { return false; }
 }
 
+function shouldBlockTeraboxNavigation(event, detailsOrUrl) {
+  const url = typeof detailsOrUrl === 'string'
+    ? detailsOrUrl
+    : typeof detailsOrUrl?.url === 'string'
+      ? detailsOrUrl.url
+      : typeof event?.url === 'string'
+        ? event.url
+        : '';
+  return !isApprovedTeraboxUrl(url);
+}
+
 function isUsableNdusCookie(cookie) {
   if (!cookie || cookie.name !== COOKIE_NAME || cookie.secure !== true || typeof cookie.value !== 'string' || !cookie.value.trim()) return false;
   const domain = typeof cookie.domain === 'string' ? cookie.domain.replace(/^\./, '').toLowerCase() : '';
   return domain === 'terabox.com' || domain.endsWith('.terabox.com');
 }
 
-module.exports = { COOKIE_NAME, LOGIN_URL, isApprovedTeraboxUrl, isUsableNdusCookie };
+module.exports = { COOKIE_NAME, LOGIN_URL, isApprovedTeraboxUrl, isUsableNdusCookie, shouldBlockTeraboxNavigation };

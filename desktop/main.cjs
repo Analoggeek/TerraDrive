@@ -8,7 +8,7 @@ const path = require('node:path');
 const { AccountStore } = require('./account-store.cjs');
 const { MountedFiles } = require('./file-service.cjs');
 const { RcloneController } = require('./rclone-controller.cjs');
-const { LOGIN_URL, isApprovedTeraboxUrl, isUsableNdusCookie } = require('./terabox-auth.cjs');
+const { LOGIN_URL, isUsableNdusCookie, shouldBlockTeraboxNavigation } = require('./terabox-auth.cjs');
 
 const devUrl = process.env.VITE_DEV_SERVER_URL;
 let driveController;
@@ -317,10 +317,16 @@ async function linkTeraboxWithWebSession() {
   });
   loginWindow.once('ready-to-show', () => loginWindow.show());
   loginWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  const restrictNavigation = (event, target) => { if (!isApprovedTeraboxUrl(target)) event.preventDefault(); };
+  // Electron 45 emits navigation details as the first argument; older builds also
+  // supplied the URL positionally. Read the URL from the correct event shape so
+  // valid TeraBox redirects are not accidentally cancelled with ERR_FAILED.
+  const restrictNavigation = (...args) => {
+    const event = args.find((arg) => arg && typeof arg.preventDefault === 'function');
+    if (event && shouldBlockTeraboxNavigation(event, ...args.filter((arg) => arg !== event))) event.preventDefault();
+  };
   loginWindow.webContents.on('will-navigate', restrictNavigation);
   loginWindow.webContents.on('will-redirect', restrictNavigation);
-  loginWindow.webContents.on('will-frame-navigate', (event, details) => { if (!isApprovedTeraboxUrl(details.url)) event.preventDefault(); });
+  loginWindow.webContents.on('will-frame-navigate', restrictNavigation);
 
   return new Promise((resolve, reject) => {
     let settled = false;

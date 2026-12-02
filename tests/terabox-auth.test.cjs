@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { COOKIE_NAME, LOGIN_URL, isApprovedTeraboxUrl, isUsableNdusCookie } = require('../desktop/terabox-auth.cjs');
+const { COOKIE_NAME, LOGIN_URL, isApprovedTeraboxUrl, isUsableNdusCookie, shouldBlockTeraboxNavigation } = require('../desktop/terabox-auth.cjs');
 
 test('restricts the embedded sign-in window to HTTPS TeraBox hosts', () => {
   assert.equal(isApprovedTeraboxUrl(LOGIN_URL), true);
@@ -11,6 +11,15 @@ test('restricts the embedded sign-in window to HTTPS TeraBox hosts', () => {
   assert.equal(isApprovedTeraboxUrl('https://example.com/'), false);
   assert.equal(isApprovedTeraboxUrl('javascript:alert(1)'), false);
   assert.equal(isApprovedTeraboxUrl('https://user:pass@www.terabox.com/'), false);
+});
+
+test('navigation guard reads the current Electron event shape and legacy URL arguments', () => {
+  const preventDefault = () => {};
+  assert.equal(shouldBlockTeraboxNavigation({ url: LOGIN_URL, preventDefault }), false);
+  assert.equal(shouldBlockTeraboxNavigation({ url: 'https://example.com/', preventDefault }), true);
+  assert.equal(shouldBlockTeraboxNavigation({ preventDefault }, { url: 'https://account.terabox.com/login' }), false);
+  assert.equal(shouldBlockTeraboxNavigation({ preventDefault }, 'https://www.terabox.com/'), false);
+  assert.equal(shouldBlockTeraboxNavigation({ preventDefault }, 'https://example.com/'), true);
 });
 
 test('accepts only the secure NDUS cookie from the isolated TeraBox domain', () => {
