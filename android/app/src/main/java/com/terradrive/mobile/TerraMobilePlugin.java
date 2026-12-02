@@ -234,7 +234,9 @@ public final class TerraMobilePlugin extends Plugin {
     @ActivityCallback private void uploadFilesResult(PluginCall call, ActivityResult result) {
         if (call == null) return;
         if (result.getResultCode() != android.app.Activity.RESULT_OK || result.getData() == null) {
-            call.resolve(new JSObject().put("cancelled", true));
+            JSObject cancelled = new JSObject();
+            cancelled.put("cancelled", true);
+            call.resolve(cancelled);
             return;
         }
         String accountId = call.getString("accountId", "");
