@@ -15,6 +15,7 @@ interface TerraMobileBridge {
   downloadFile(payload: { accountId: string; path: string }): Promise<{ cancelled: boolean; transferId?: string; name?: string }>;
   listTransfers(): Promise<{ transfers: AndroidTransfer[] }>;
   cancelTransfer(payload: { transferId: string }): Promise<void>;
+  retryTransfer(payload: { transferId: string }): Promise<{ transferId: string }>;
   createFolder(payload: { accountId: string; parentPath: string; name: string }): Promise<void>;
   renameFile(payload: { accountId: string; path: string; name: string }): Promise<void>;
   moveFile(payload: { accountId: string; path: string; destinationFolder: string }): Promise<void>;
