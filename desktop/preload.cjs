@@ -33,7 +33,6 @@ contextBridge.exposeInMainWorld('terraDesktop', {
     list: () => ipcRenderer.invoke('accounts:list'),
     refreshQuota: (accountId) => ipcRenderer.invoke('accounts:refresh-quota', accountId),
     add: (payload) => ipcRenderer.invoke('accounts:add', payload),
-    loginTeraBox: (payload) => ipcRenderer.invoke('accounts:login-terabox', payload),
     mount: (accountId) => ipcRenderer.invoke('accounts:mount', accountId),
     unmount: (accountId) => ipcRenderer.invoke('accounts:unmount', accountId),
     remove: (accountId) => ipcRenderer.invoke('accounts:remove', accountId),

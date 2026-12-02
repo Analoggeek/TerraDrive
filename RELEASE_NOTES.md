@@ -1,3 +1,9 @@
+## TerraDrive 0.2.12 — remove unreliable website sign-in
+
+- Removed the optional embedded TeraBox website sign-in flow because it was unreliable for users.
+- Account connection continues through manual NDUS session entry; no automatic website login is offered.
+- This release does not change existing saved accounts or the mount lifecycle.
+
 ## TerraDrive 0.2.11 — sign in to TeraBox directly on desktop
 
 - Added an optional **Continue to TeraBox sign-in** path to the desktop Add session dialog. It opens a dedicated in-memory, isolated TeraBox sign-in window; the user enters their password only on TeraBox's HTTPS page.

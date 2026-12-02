@@ -1,11 +1,9 @@
-const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, shell, session } = require('electron');
+const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, shell } = require('electron');
 const fs = require('node:fs/promises');
 const { createWriteStream } = require('node:fs');
 const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
-const { captureTeraBoxLogin } = require('./terabox-login.cjs');
 const { AccountStore } = require('./account-store.cjs');
 const { MountedFiles } = require('./file-service.cjs');
 const { RcloneController } = require('./rclone-controller.cjs');
@@ -178,19 +176,6 @@ ipcMain.handle('system:open-setup', (_event, driver) => {
 ipcMain.handle('accounts:list', async () => driveController.listAccounts());
 ipcMain.handle('accounts:refresh-quota', async (_event, accountId) => driveController.refreshQuota(accountId));
 ipcMain.handle('accounts:add', async (_event, payload) => driveController.addAccount(payload));
-ipcMain.handle('accounts:login-terabox', async (_event, payload) => {
-  const email = typeof payload?.email === 'string' ? payload.email.trim() : '';
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
-    throw new Error('Enter the email address for this TeraBox account first.');
-  }
-  const authSession = session.fromPartition(`terradrive-terabox-auth-${randomUUID()}`, { cache: false });
-  try {
-    const ndus = await captureTeraBoxLogin({ BrowserWindow, authSession, parentWindow: mainWindow });
-    return await driveController.addAccount({ email, sessionCookie: ndus });
-  } finally {
-    await authSession.clearStorageData().catch(() => undefined);
-  }
-});
 ipcMain.handle('accounts:mount', async (_event, accountId) => driveController.mountAccount(accountId));
 ipcMain.handle('accounts:unmount', async (_event, accountId) => driveController.unmountAccount(accountId));
 ipcMain.handle('accounts:remove', async (_event, accountId) => driveController.removeAccount(accountId));
