@@ -22,6 +22,7 @@ test('distinguishes mount-driver failures from rejected sessions', () => {
   assert.match(makeController('linux').mountPrerequisiteMessage('FUSE permission denied'), /FUSE 3/i);
   assert.match(makeController('darwin').mountPrerequisiteMessage('401 unauthorized'), /rejected this session/i);
   assert.match(makeController('darwin').mountPrerequisiteMessage('CRITICAL: failed to mount FUSE fs: cgofuse: cannot find FUSE'), /could not load macFUSE.*libfuse/i);
+  assert.match(makeController('darwin').mountPrerequisiteMessage('mount_macfuse: /dev/macfuse2 Resource busy fuse error: 16'), /device is already busy.*serializes mount requests/i);
   assert.match(makeController('darwin').mountPrerequisiteMessage('Fatal error: unknown command "mount" for "rclone"'), /built without the operating system mount command/i);
   assert.match(makeController('win32').mountPrerequisiteMessage('Fatal error: unknown command "mount" for "rclone"'), /built without the operating system mount command/i);
   const detailed = makeController('darwin').mountPrerequisiteMessage('ERROR: macFUSE mount failed: ndus=secret-value cookie=secret-cookie');
@@ -104,11 +105,13 @@ test('starts a detached mount so app exit does not own its lifetime, and explici
   const account = { id: 'account-456', email: 'test@example.com', mountPath: path.join(appPath, 'drive') };
   let child;
   let spawnOptions;
+  let spawnCount = 0;
   const controller = new RcloneController({
-    store: { get: async () => account, getSession: async () => 'never-store-this-session' },
+    store: { get: async () => account, list: async () => [account], getSession: async () => 'never-store-this-session' },
     resourcesPath: appPath,
     appPath,
     spawnProcess: (_binary, _args, options) => {
+      spawnCount += 1;
       spawnOptions = options;
       child = new EventEmitter();
       child.pid = 789;
@@ -123,7 +126,15 @@ test('starts a detached mount so app exit does not own its lifetime, and explici
   controller.getBinaryPath = () => '/fake/rclone';
   controller.writeTemporaryConfig = async () => ({ directory: path.join(appPath, 'temporary'), configPath: 'fake.conf', remote: 'tdaccount' });
   controller.cleanTemporaryConfig = async () => undefined;
-  assert.deepEqual(await controller.mountAccount(account.id), { mounted: true, mountPath: account.mountPath });
+  const firstMount = controller.mountAccount(account.id);
+  const secondMount = controller.mountAccount(account.id);
+  assert.equal(firstMount, secondMount, 'parallel mount requests should share one in-flight operation');
+  assert.equal((await controller.listAccounts())[0].mounted, false, 'do not report mounted before FUSE confirms readiness');
+  assert.deepEqual(await Promise.all([firstMount, secondMount]), [
+    { mounted: true, mountPath: account.mountPath },
+    { mounted: true, mountPath: account.mountPath },
+  ]);
+  assert.equal(spawnCount, 1, 'only one rclone mount process should be started');
   assert.equal(spawnOptions.detached, true);
   assert.equal(spawnOptions.stdio[0], 'ignore');
   assert.equal(spawnOptions.stdio[1], 'ignore');

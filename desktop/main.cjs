@@ -13,7 +13,16 @@ let driveController;
 let fileService;
 let mainWindow;
 let preferencesPath;
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) app.quit();
+else app.on('second-instance', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+});
 const defaultPreferences = { launchAtLogin: false, notifications: true };
+
 
 async function readPreferences() {
   try {
@@ -202,7 +211,7 @@ ipcMain.handle('files:download', async (_event, accountId, relativePath) => {
   return { cancelled: false, ...result };
 });
 
-app.whenReady().then(async () => {
+if (hasSingleInstanceLock) app.whenReady().then(async () => {
   app.setAppUserModelId('com.terradrive.desktop');
   const userData = app.getPath('userData');
   preferencesPath = path.join(userData, 'preferences.json');
@@ -217,7 +226,7 @@ app.whenReady().then(async () => {
   } catch { completedUpdatePath = null; }
   const store = new AccountStore(userData);
   driveController = new RcloneController({ store, resourcesPath: process.resourcesPath, appPath: userData });
-  fileService = new MountedFiles({ store, isMounted: (accountId) => driveController.mounts.has(accountId) });
+  fileService = new MountedFiles({ store, isMounted: (accountId) => driveController.isAccountMounted(accountId) });
   installMenu();
   createWindow();
   const preferences = await readPreferences();

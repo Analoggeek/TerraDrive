@@ -1,3 +1,10 @@
+## TerraDrive 0.2.10 — prevent overlapping macOS mounts
+
+- Root-caused the latest macOS screenshot: it reports `Resource busy` on `/dev/macfuse2` while the same screen says one drive is Mounted. That combination points to a second/overlapping FUSE mount attempt colliding with an already active mount, not a TeraBox session rejection.
+- Mount requests for one account now coalesce into a single in-flight operation; all FUSE mount startups are serialized; duplicate app instances are blocked. The UI and file operations report a drive mounted only after the helper confirms a stable mount.
+- Improved the macFUSE `Resource busy` diagnostic to identify a competing/stale FUSE device and suggest safe recovery. TerraDrive does not force-unmount unknown filesystems. If an orphaned kernel mount remains after the update, unmount the TerraDrive drive once; if macFUSE still owns the device, restart macOS before retrying.
+- Rebuilt all platform installers and APK. Automated tests cover concurrent mount coalescing and the readiness status.
+
 ## TerraDrive 0.2.9 — diagnose and load macFUSE runtime correctly
 
 - Fixed macOS FUSE runtime discovery: macFUSE is no longer reported ready just because its filesystem bundle exists; TerraDrive checks for the `libfuse` runtime library and passes its resolved path to rclone/cgofuse when found in supported install locations.

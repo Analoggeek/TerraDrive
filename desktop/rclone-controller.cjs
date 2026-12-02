@@ -77,6 +77,9 @@ class RcloneController {
     this.spawnProcess = spawnProcess;
     this.registryPath = path.join(appPath, 'mount-processes.v1.json');
     this.mounts = new Map();
+    this.mountPromises = new Map();
+    this.unmountPromises = new Map();
+    this.mountQueue = Promise.resolve();
   }
 
   async readProcessRegistry() {
@@ -219,9 +222,14 @@ class RcloneController {
     return { account: { ...account, mounted }, warning };
   }
 
+  isAccountMounted(accountId) {
+    const entry = this.mounts.get(accountId);
+    return Boolean(entry && (entry.ready || entry.persistent));
+  }
+
   async listAccounts() {
     const accounts = await this.store.list();
-    return accounts.map((account) => ({ ...account, mounted: this.mounts.has(account.id) }));
+    return accounts.map((account) => ({ ...account, mounted: this.isAccountMounted(account.id) }));
   }
 
   async refreshQuota(accountId) {
@@ -271,8 +279,28 @@ class RcloneController {
     throw new Error('The saved mount folder contains local files and no empty alternative could be created. Move or rename that folder, then retry.');
   }
 
-  async mountAccount(accountId) {
-    if (this.mounts.has(accountId)) return { mounted: true };
+  mountAccount(accountId) {
+    const unmounting = this.unmountPromises.get(accountId);
+    if (unmounting) return unmounting.then(() => this.mountAccount(accountId));
+    if (this.isAccountMounted(accountId)) {
+      return this.store.get(accountId).then((account) => ({ mounted: true, mountPath: account.mountPath }));
+    }
+    const pending = this.mountPromises.get(accountId);
+    if (pending) return pending;
+    const task = this.mountQueue.catch(() => undefined).then(() => this.startMountAccount(accountId));
+    this.mountQueue = task.then(() => undefined, () => undefined);
+    const tracked = task.finally(() => {
+      if (this.mountPromises.get(accountId) === tracked) this.mountPromises.delete(accountId);
+    });
+    this.mountPromises.set(accountId, tracked);
+    return tracked;
+  }
+
+  async startMountAccount(accountId) {
+    if (this.isAccountMounted(accountId)) {
+      const active = await this.store.get(accountId);
+      return { mounted: true, mountPath: active.mountPath };
+    }
     let account = await this.store.get(accountId);
     if (!this.mountDriverStatus()) throw new Error(this.mountPrerequisiteMessage());
     const sessionCookie = await this.store.getSession(accountId);
@@ -403,6 +431,9 @@ class RcloneController {
     if (this.platform === 'darwin' && /cgofuse:\s*cannot find FUSE/i.test(text)) {
       return `TerraDrive could not load macFUSE's user-space libfuse library. The macFUSE system extension may be present, but its runtime library is missing, incompatible, or not loadable. Reinstall the latest official macFUSE package, finish any macOS approval prompt, restart if requested, then restart TerraDrive and retry.${detailSuffix}`;
     }
+    if (this.platform === 'darwin' && /resource busy|error:\s*16/i.test(text) && /macfuse|\/dev\/macfuse/i.test(text)) {
+      return `macFUSE says its device is already busy. TerraDrive may have received overlapping mount requests, or an earlier FUSE mount may still own the device. The app now serializes mount requests and reports Mounted only after the FUSE mount is stable. If this message remains, unmount the TerraDrive drive once; if macFUSE still reports busy, restart macOS to release a stale FUSE device, then retry.${detailSuffix}`;
+    }
     if (/device or resource busy|already mounted|mountpoint.{0,40}(not empty|busy)|mount path.{0,30}(busy|not empty)/i.test(text)) {
       return `The mount location is already in use. Unmount the old drive or choose an empty mount folder, then retry.${detailSuffix}`;
     }
@@ -419,7 +450,22 @@ class RcloneController {
     return `The Linux mount helper exited before a stable mount was confirmed. Check FUSE 3, /dev/fuse permissions, and the current TeraBox session.${detailSuffix}`;
   }
 
-  async unmountAccount(accountId) {
+  unmountAccount(accountId) {
+    const existing = this.unmountPromises.get(accountId);
+    if (existing) return existing;
+    const task = (async () => {
+      const mounting = this.mountPromises.get(accountId);
+      if (mounting) await mounting.catch(() => undefined);
+      return this.stopMountAccount(accountId);
+    })();
+    const tracked = task.finally(() => {
+      if (this.unmountPromises.get(accountId) === tracked) this.unmountPromises.delete(accountId);
+    });
+    this.unmountPromises.set(accountId, tracked);
+    return tracked;
+  }
+
+  async stopMountAccount(accountId) {
     const entry = this.mounts.get(accountId);
     if (!entry) {
       await this.forgetMountProcess(accountId).catch(() => undefined);
@@ -474,7 +520,7 @@ class RcloneController {
       }
     }
     for (const account of accounts) {
-      if (this.mounts.has(account.id)) continue;
+      if (this.isAccountMounted(account.id)) continue;
       try { await this.mountAccount(account.id); } catch { /* Report as unmounted in the UI; never log tokens. */ }
     }
   }
