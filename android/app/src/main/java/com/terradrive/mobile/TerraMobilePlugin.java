@@ -347,6 +347,8 @@ public final class TerraMobilePlugin extends Plugin {
                     item.put("name", info.getInputData().getString(TerraTransferWorker.KEY_NAME));
                     item.put("completed", info.getProgress().getInt("completed", 0));
                     item.put("total", info.getProgress().getInt("total", 1));
+                    item.put("bytesDone", info.getProgress().getLong("bytesDone", 0L));
+                    item.put("bytesTotal", info.getProgress().getLong("bytesTotal", 0L));
                     item.put("current", info.getProgress().getString("current"));
                     item.put("error", info.getOutputData().getString("error"));
                     transfers.put(item);
