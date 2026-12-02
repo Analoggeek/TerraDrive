@@ -1,3 +1,9 @@
+## TerraDrive 0.2.19 — handle TeraBox symbolic links on Windows
+
+- Fixed the Windows mount failure shown in the user’s log: the TeraBox backend reported `symlinks not supported without the --links flag`, which caused rclone to exit before WinFsp could establish a stable drive. Windows mount commands now include rclone’s `--links` compatibility flag, so link entries are represented through rclone’s supported link-file behavior instead of aborting the mount.
+- Added a tailored diagnostic for this error and regression coverage that verifies Windows mount arguments include `--links`.
+- Automated tests and app build pass. CI can package the Windows installer, but live Windows/WinFsp/TeraBox verification still requires the affected machine.
+
 ## TerraDrive 0.2.18 — open macOS drives directly in Finder
 
 - macOS mount helpers now set a recognizable `TeraBox - account` volume name. After a drive mounts from TerraDrive, the app opens its mounted folder in Finder so files can be opened, copied, pasted, and saved directly there. Newly connected accounts get the same Finder handoff.

@@ -30,6 +30,7 @@ test('distinguishes mount-driver failures from rejected sessions', () => {
   assert.match(makeController('darwin').mountPrerequisiteMessage('DEBUG : Mounting on "/Users/me/TeraDrive"'), /macOS did not register a live filesystem/i);
   assert.match(makeController('win32').mountPrerequisiteMessage('Size of upload file more than allowed free plan limit (4GB)'), /single file larger than 4GB.*drive can remain mounted/i);
   assert.match(makeController('win32').mountPrerequisiteMessage('WinFsp driver unavailable'), /WinFsp/i);
+  assert.match(makeController('win32').mountPrerequisiteMessage('ERROR: symlinks not supported without the --links flag'), /symbolic-link entries.*--links compatibility option/i);
   assert.match(makeController('win32').mountPrerequisiteMessage('wsarecv: An existing connection was forcibly closed by the remote host'), /TeraBox temporarily closed the network connection/i);
   assert.match(makeController('linux').mountPrerequisiteMessage('FUSE permission denied'), /FUSE 3/i);
   assert.match(makeController('darwin').mountPrerequisiteMessage('401 unauthorized'), /rejected this session/i);
@@ -54,6 +55,7 @@ test('retries a temporary TeraBox connection reset during mount startup', async 
   const account = { id: 'account-retry', email: 'test@example.com', mountPath: path.join(appPath, 'drive') };
   let spawnCount = 0;
   let mountIsActive = false;
+  let mountArgs;
   const controller = new RcloneController({
     store: { get: async () => account, getSession: async () => 'test-session' },
     resourcesPath: appPath,
@@ -61,7 +63,8 @@ test('retries a temporary TeraBox connection reset during mount startup', async 
     platform: 'win32',
     mountPointInspector: async () => mountIsActive,
     retryDelay: async () => undefined,
-    spawnProcess: (_binary, _args, options) => {
+    spawnProcess: (_binary, args, options) => {
+      mountArgs = args;
       spawnCount += 1;
       const child = new EventEmitter();
       child.pid = 1200 + spawnCount;
@@ -85,6 +88,7 @@ test('retries a temporary TeraBox connection reset during mount startup', async 
   const result = await controller.mountAccount(account.id);
   assert.equal(result.mounted, true);
   assert.equal(spawnCount, 2);
+  assert.ok(mountArgs.includes('--links'), 'Windows mounts must enable rclone symlink compatibility');
 });
 
 test('remounts a Windows helper after unexpected post-mount exit, with a bounded retry budget', async (t) => {

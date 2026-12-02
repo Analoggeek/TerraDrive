@@ -518,6 +518,7 @@ class RcloneController {
       '--cache-dir', cacheDir,
       '--log-level', 'INFO',
     ];
+    if (this.platform === 'win32') args.push('--links');
     if (this.platform === 'win32' || this.platform === 'darwin') args.push('--volname', `TeraBox - ${account.email}`);
 
     const logPath = path.join(this.appPath, 'logs', `mount-${accountId}.log`);
@@ -634,6 +635,9 @@ class RcloneController {
     const detailSuffix = detail ? ` Details: ${detail}` : '';
     if (/size of upload file more than allowed free plan limit\s*\(4gb\)/i.test(text)) {
       return `TeraBox free accounts reject a single file larger than 4GB. This is an upload-plan limit, not a WinFsp/macFUSE mount failure; the drive can remain mounted, but this file will not upload unless you split it into smaller files or use a plan that allows larger uploads.${detailSuffix}`;
+    }
+    if (this.platform === 'win32' && /symlinks not supported without the --links flag/i.test(text)) {
+      return `The TeraBox drive contains symbolic-link entries, but this Windows mount was started without rclone’s --links compatibility option. Update TerraDrive and retry the mount.${detailSuffix}`;
     }
     if (isTransientNetworkFailure(text)) {
       return `TeraBox temporarily closed the network connection during drive startup. TerraDrive retries this kind of failure automatically; if it continues, check the internet connection or retry when TeraBox is reachable.${detailSuffix}`;
