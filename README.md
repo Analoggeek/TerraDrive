@@ -12,10 +12,10 @@ Installers are published on the [GitHub Releases page](https://github.com/Analog
 
 | Platform | Installer | Required filesystem driver |
 | --- | --- | --- |
-| Windows x64 | [TerraDrive Setup (.exe)](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-Setup-0.2.16-x64.exe) | [WinFsp](https://winfsp.dev/) |
-| macOS Intel | [DMG](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.16-x64.dmg) | [macFUSE](https://macfuse.github.io/) |
-| macOS Apple silicon | [DMG](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.16-arm64.dmg) | [macFUSE](https://macfuse.github.io/) |
-| Linux x64 | [AppImage](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.16-x86_64.AppImage) · [DEB](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.16-amd64.deb) | FUSE 3 (`fuse3`) |
+| Windows x64 | [TerraDrive Setup (.exe)](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-Setup-0.2.17-x64.exe) | [WinFsp](https://winfsp.dev/) |
+| macOS Intel | [DMG](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.17-x64.dmg) | [macFUSE](https://macfuse.github.io/) |
+| macOS Apple silicon | [DMG](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.17-arm64.dmg) | [macFUSE](https://macfuse.github.io/) |
+| Linux x64 | [AppImage](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.17-x86_64.AppImage) · [DEB](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-0.2.17-amd64.deb) | FUSE 3 (`fuse3`) |
 
 Install the platform filesystem driver first and follow its OS prompts. TerraDrive checks for WinFsp, macFUSE plus its libfuse runtime, or FUSE 3; it offers installation guidance only when the required driver is not detected. On macOS, if macFUSE is already detected, do not reinstall it just because an account is not mounted: attempt Mount drive and read the account’s specific error notice. macOS approval is separate from installation and may still be required. TerraDrive confirms a mount against the operating system’s live mount table instead of treating rclone’s startup log as proof. Mounted drives stay active when you quit TerraDrive on Windows, macOS, and Linux; reopening the app reconnects only when both its helper process and the OS mount are present. Explicitly unmount or remove a session to stop its drive. OS shutdown ends mounts; if Launch at sign-in is enabled, TerraDrive restores saved sessions at next login. It cannot mount if the driver is absent, disabled, or blocked by system policy. These desktop builds are not code-signed or notarized, so the OS may show an unsigned-app warning.
 
@@ -28,7 +28,7 @@ In **Preferences → App updates**, check for a release, download the matching i
 
 ## Android
 
-[Download the Android APK](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-Android-0.2.16.apk) for Android 7.0+ on ARM64 or x86_64 devices. This is a directly installable, debug-signed APK (sideloading may require enabling installs from your browser); it is not a Play Store release.
+[Download the Android APK](https://github.com/Analoggeek/TerraDrive/releases/latest/download/TerraDrive-Android-0.2.17.apk) for Android 7.0+ on ARM64 or x86_64 devices. This is a directly installable, debug-signed APK (sideloading may require enabling installs from your browser); it is not a Play Store release.
 
 Add an account in TerraDrive with its email and the `ndus` value copied locally from that account's browser cookies. The app verifies the session and stores it encrypted using an individual Android Keystore key. Each connected account becomes its own TerraDrive location in Android's system document picker/Files provider. Supported apps can browse, open, create, rename, move, delete, and save files through Android's Storage Access Framework. This is a document-provider integration—not a mounted POSIX filesystem path—and files are fetched or uploaded through the network helper.
 

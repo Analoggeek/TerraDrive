@@ -87,6 +87,84 @@ test('retries a temporary TeraBox connection reset during mount startup', async 
   assert.equal(spawnCount, 2);
 });
 
+test('remounts a Windows helper after unexpected post-mount exit, with a bounded retry budget', async (t) => {
+  const fs = require('node:fs/promises');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { EventEmitter } = require('node:events');
+  const { writeSync } = require('node:fs');
+  const { RcloneController } = require('../desktop/rclone-controller.cjs');
+  const appPath = await fs.mkdtemp(path.join(os.tmpdir(), 'terradrive-windows-disconnect-test-'));
+  t.after(() => fs.rm(appPath, { recursive: true, force: true }));
+  const account = { id: 'account-windows-disconnect', email: 'test@example.com', mountPath: path.join(appPath, 'drive') };
+  let mountIsActive = false;
+  let spawnCount = 0;
+  const children = [];
+  const controller = new RcloneController({
+    store: { get: async () => account, getSession: async () => 'test-session' },
+    resourcesPath: appPath,
+    appPath,
+    platform: 'win32',
+    mountPointInspector: async () => mountIsActive,
+    retryDelay: async () => undefined,
+    mountStableMs: 15,
+    spawnProcess: (_binary, _args, options) => {
+      spawnCount += 1;
+      const child = new EventEmitter();
+      children.push(child);
+      child.pid = 1600 + spawnCount;
+      child.exitCode = null;
+      child.unref = () => undefined;
+      child.kill = () => true;
+      writeSync(options.stdio[2], 'INFO : TeraBox: Mounting on local mount path\\n');
+      setImmediate(() => { mountIsActive = true; });
+      return child;
+    },
+  });
+  controller.mountDriverStatus = () => true;
+  controller.getBinaryPath = () => '/fake/rclone.exe';
+  controller.writeTemporaryConfig = async () => ({ directory: path.join(appPath, 'temporary'), configPath: 'fake.conf', remote: 'tdaccount' });
+  controller.cleanTemporaryConfig = async () => undefined;
+  const waitForMountedAttempt = async (count) => {
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline) {
+      if (spawnCount >= count && controller.isAccountMounted(account.id)) return;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.fail(`attempt ${count} did not become mounted`);
+  };
+  const first = await controller.mountAccount(account.id);
+  assert.equal(first.mounted, true);
+  for (let failedAttempt = 1; failedAttempt <= 3; failedAttempt += 1) {
+    mountIsActive = false;
+    const exitCode = failedAttempt === 1 ? 0 : 1;
+    children[failedAttempt - 1].exitCode = exitCode;
+    children[failedAttempt - 1].emit('exit', exitCode, null);
+    if (failedAttempt < 3) await waitForMountedAttempt(failedAttempt + 1);
+  }
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(spawnCount, 3, 'two recovery attempts are allowed; repeated fast exits must not create an endless loop');
+  assert.equal(controller.mountRecoveryAttempts.get(account.id), 2);
+  assert.equal(controller.isAccountMounted(account.id), false);
+});
+
+test('keeps automatic post-mount recovery bounded until a manual retry or healthy period', async (t) => {
+  const fs = require('node:fs/promises');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { RcloneController } = require('../desktop/rclone-controller.cjs');
+  const appPath = await fs.mkdtemp(path.join(os.tmpdir(), 'terradrive-recovery-budget-test-'));
+  t.after(() => fs.rm(appPath, { recursive: true, force: true }));
+  const account = { id: 'account-recovery-budget', email: 'test@example.com', mountPath: path.join(appPath, 'drive') };
+  const controller = new RcloneController({ store: { get: async () => account }, resourcesPath: appPath, appPath });
+  controller.startMountWithRetry = async () => ({ mounted: true, mountPath: account.mountPath });
+  controller.mountRecoveryAttempts.set(account.id, 1);
+  await controller.mountAccount(account.id, { automaticRecovery: true });
+  assert.equal(controller.mountRecoveryAttempts.get(account.id), 1, 'automatic success must not erase the retry budget');
+  await controller.mountAccount(account.id);
+  assert.equal(controller.mountRecoveryAttempts.has(account.id), false, 'a deliberate user retry starts a new recovery budget');
+});
+
 test('detaches an orphaned macFUSE mount at the account path before mounting again', async (t) => {
   const fs = require('node:fs/promises');
   const os = require('node:os');

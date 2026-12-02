@@ -1,3 +1,10 @@
+## TerraDrive 0.2.17 — recover Windows drives after helper exits
+
+- Fixed a Windows desktop lifecycle gap: if the mount helper exits unexpectedly after the drive was confirmed mounted, TerraDrive now attempts up to two automatic remounts with increasing delays instead of leaving the drive disconnected. The bounded retry budget prevents a rapid restart loop; an explicit user retry resets it, and an established healthy mount resets the budget when it later exits.
+- Deliberate unmounts remain deliberate and do not trigger automatic remounts. macOS and Linux recovery behavior is unchanged except for the shared recovery bookkeeping.
+- Added regression coverage for successful and failing Windows helper exits, repeated disconnects, bounded recovery, and manual retry reset.
+- Automated tests and the app build pass. Physical Windows/WinFsp and live TeraBox verification were not available for this release; if the helper continues to exit, the local mount log is still needed to identify its underlying cause.
+
 ## TerraDrive 0.2.16 — keep desktop mounts available when the window closes
 
 - Closing the desktop window now hides TerraDrive in the system tray/menu bar where supported. The tray can reopen the app, unmount all drives, quit while leaving the detached mount helpers running, or unmount all drives and quit. A missing tray service falls back to normal close behavior.

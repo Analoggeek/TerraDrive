@@ -140,7 +140,7 @@ function parseQuota(text) {
 }
 
 class RcloneController {
-  constructor({ store, resourcesPath, appPath, platform = process.platform, arch = process.arch, processInspector = inspectRcloneProcess, mountPointInspector = inspectMountedPath, macFuseMountInspector = inspectMacFuseMount, forceUnmountMountPoint = (mountPath) => execFileAsync('/sbin/umount', ['-f', mountPath], { encoding: 'utf8', timeout: 8000 }), terminateProcess = (pid) => process.kill(pid, 'SIGTERM'), spawnProcess = spawn, retryDelay = delay }) {
+  constructor({ store, resourcesPath, appPath, platform = process.platform, arch = process.arch, processInspector = inspectRcloneProcess, mountPointInspector = inspectMountedPath, macFuseMountInspector = inspectMacFuseMount, forceUnmountMountPoint = (mountPath) => execFileAsync('/sbin/umount', ['-f', mountPath], { encoding: 'utf8', timeout: 8000 }), terminateProcess = (pid) => process.kill(pid, 'SIGTERM'), spawnProcess = spawn, retryDelay = delay, mountStableMs = 900 }) {
     this.store = store;
     this.resourcesPath = resourcesPath;
     this.appPath = appPath;
@@ -153,11 +153,12 @@ class RcloneController {
     this.terminateProcess = terminateProcess;
     this.spawnProcess = spawnProcess;
     this.retryDelay = retryDelay;
+    this.mountStableMs = mountStableMs;
     this.registryPath = path.join(appPath, 'mount-processes.v1.json');
     this.mounts = new Map();
     this.mountWarnings = new Map();
-    this.networkRecoveryAttempts = new Map();
-    this.networkRecoveryGeneration = new Map();
+    this.mountRecoveryAttempts = new Map();
+    this.mountRecoveryGeneration = new Map();
     this.mountPromises = new Map();
     this.unmountPromises = new Map();
     this.mountQueue = Promise.resolve();
@@ -411,9 +412,9 @@ class RcloneController {
     return false;
   }
 
-  mountAccount(accountId) {
+  mountAccount(accountId, { automaticRecovery = false } = {}) {
     const unmounting = this.unmountPromises.get(accountId);
-    if (unmounting) return unmounting.then(() => this.mountAccount(accountId));
+    if (unmounting) return unmounting.then(() => this.mountAccount(accountId, { automaticRecovery }));
     if (this.isAccountMounted(accountId)) {
       return this.store.get(accountId).then((account) => ({ mounted: true, mountPath: account.mountPath }));
     }
@@ -423,8 +424,8 @@ class RcloneController {
     this.mountQueue = task.then(() => undefined, () => undefined);
     const tracked = task.then((result) => {
       this.mountWarnings.delete(accountId);
-      this.networkRecoveryAttempts.delete(accountId);
-      this.networkRecoveryGeneration.set(accountId, (this.networkRecoveryGeneration.get(accountId) ?? 0) + 1);
+      if (!automaticRecovery) this.mountRecoveryAttempts.delete(accountId);
+      this.mountRecoveryGeneration.set(accountId, (this.mountRecoveryGeneration.get(accountId) ?? 0) + 1);
       return result;
     }, (error) => {
       this.mountWarnings.set(accountId, error instanceof Error ? error.message : 'The drive could not be mounted.');
@@ -461,22 +462,22 @@ class RcloneController {
     }
   }
 
-  scheduleNetworkRecovery(accountId) {
-    const attempt = this.networkRecoveryAttempts.get(accountId) ?? 0;
+  schedulePostMountRecovery(accountId) {
+    const attempt = this.mountRecoveryAttempts.get(accountId) ?? 0;
     if (attempt >= 2) return;
-    this.networkRecoveryAttempts.set(accountId, attempt + 1);
-    const generation = (this.networkRecoveryGeneration.get(accountId) ?? 0) + 1;
-    this.networkRecoveryGeneration.set(accountId, generation);
+    this.mountRecoveryAttempts.set(accountId, attempt + 1);
+    const generation = (this.mountRecoveryGeneration.get(accountId) ?? 0) + 1;
+    this.mountRecoveryGeneration.set(accountId, generation);
     void (async () => {
       await this.retryDelay(1500 * (attempt + 1));
-      if (this.networkRecoveryGeneration.get(accountId) !== generation
+      if (this.mountRecoveryGeneration.get(accountId) !== generation
         || this.isAccountMounted(accountId)
         || this.mountPromises.has(accountId)
         || this.unmountPromises.has(accountId)) return;
       try {
-        await this.mountAccount(accountId);
+        await this.mountAccount(accountId, { automaticRecovery: true });
       } catch (error) {
-        if (isTransientNetworkFailure(error instanceof Error ? error.message : error)) this.scheduleNetworkRecovery(accountId);
+        if (isTransientNetworkFailure(error instanceof Error ? error.message : error)) this.schedulePostMountRecovery(accountId);
       }
     })();
   }
@@ -551,6 +552,7 @@ class RcloneController {
         settled = true;
         clearTimers();
         entry.ready = true;
+        entry.readyAt = Date.now();
         resolve();
       };
       const fail = (output) => {
@@ -576,7 +578,7 @@ class RcloneController {
                 if (child.exitCode !== null) fail(finalOutput);
                 else if (stillMounted) finishReady();
                 else void checkLog();
-              }, 900);
+              }, this.mountStableMs);
             } else if (!actuallyMounted && stabilityTimer) {
               clearTimeout(stabilityTimer);
               stabilityTimer = null;
@@ -591,17 +593,18 @@ class RcloneController {
       child.once('error', async () => fail(await this.readMountLog(logPath)));
       child.once('exit', async () => {
         const output = await this.readMountLog(logPath);
-        let recoverTransientFailure = false;
+        let recoverUnexpectedExit = false;
         if (this.mounts.get(accountId) === entry) {
           this.mounts.delete(accountId);
           if (entry.ready) {
+            if (entry.readyAt && Date.now() - entry.readyAt >= 120000) this.mountRecoveryAttempts.delete(accountId);
             this.mountWarnings.set(accountId, this.mountPrerequisiteMessage(output));
-            recoverTransientFailure = isTransientNetworkFailure(output);
+            recoverUnexpectedExit = isTransientNetworkFailure(output) || this.platform === 'win32';
           }
         }
         await this.forgetMountProcess(accountId, child.pid).catch(() => undefined);
         await this.cleanTemporaryConfig(config.directory);
-        if (recoverTransientFailure) this.scheduleNetworkRecovery(accountId);
+        if (recoverUnexpectedExit) this.schedulePostMountRecovery(accountId);
         fail(output);
       });
       void checkLog();
@@ -675,8 +678,8 @@ class RcloneController {
   }
 
   unmountAccount(accountId) {
-    this.networkRecoveryGeneration.set(accountId, (this.networkRecoveryGeneration.get(accountId) ?? 0) + 1);
-    this.networkRecoveryAttempts.delete(accountId);
+    this.mountRecoveryGeneration.set(accountId, (this.mountRecoveryGeneration.get(accountId) ?? 0) + 1);
+    this.mountRecoveryAttempts.delete(accountId);
     const existing = this.unmountPromises.get(accountId);
     if (existing) return existing;
     const task = (async () => {
