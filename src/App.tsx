@@ -130,7 +130,7 @@ function App() {
   const accountIds = accounts.map((account) => account.id).join(',');
   useEffect(() => {
     if (!accountIds || (!isAndroidNative && !window.terraDesktop)) return;
-    const timer = window.setInterval(async () => {
+    const refreshQuota = async () => {
       try {
         if (isAndroidNative) {
           const current = (await androidDrive.listAccounts()).accounts;
@@ -142,7 +142,9 @@ function App() {
           setAccounts(await window.terraDesktop!.accounts.list());
         }
       } catch { /* Keep last-known quota visible if the service is temporarily unavailable. */ }
-    }, 120000);
+    };
+    void refreshQuota();
+    const timer = window.setInterval(refreshQuota, 120000);
     return () => window.clearInterval(timer);
   }, [accountIds]);
 
@@ -493,7 +495,7 @@ function FilesPage({ accounts, selectedAccountId, onSelectAccount, files, query,
 
 function AccountsPage({ accounts, notice, busy, mountDriver, driverInstalled, onAdd, onRefreshQuota, onMountChange, onRenameAccount, onRemove, androidNative, onBrowseAndroid, onOpenMount, onSetup, onSelect }: { accounts: TerraAccount[]; notice: string; busy: boolean; mountDriver: string; driverInstalled: boolean; onAdd: () => void; onRefreshQuota: () => Promise<void>; onMountChange: (accountId: string, mounted: boolean) => void; onRenameAccount: (account: TerraAccount) => void; onRemove: (account: TerraAccount) => void; androidNative: boolean; onBrowseAndroid: () => void; onOpenMount: (accountId: string) => void; onSetup: (driver: string) => void; onSelect: (accountId: string) => void }) {
   const mountedCount = accounts.filter((account) => account.mounted).length;
-  return <section className="content-wrap accounts-content"><div className="accounts-title-row"><div><div className="eyebrow">SEPARATE SESSIONS, SEPARATE DRIVES</div><h1>Accounts & drives</h1><p className="intro-copy">One verified session per account, with isolated storage.</p></div><div className="topbar-actions">{androidNative && <button className="button-dark" onClick={onBrowseAndroid}><FolderOpen size={15} /> Browse files</button>}{!androidNative && accounts.length > 0 && <button className="button-dark" onClick={() => void onRefreshQuota()}><RefreshCw size={15} /> Refresh quota</button>}<button className="button-primary" onClick={onAdd}><Plus size={17} /> Connect another session</button></div></div>
+  return <section className="content-wrap accounts-content"><div className="accounts-title-row"><div><div className="eyebrow">SEPARATE SESSIONS, SEPARATE DRIVES</div><h1>Accounts & drives</h1><p className="intro-copy">One verified session per account, with isolated storage.</p></div><div className="topbar-actions">{androidNative && <button className="button-dark" onClick={onBrowseAndroid}><FolderOpen size={15} /> Browse files</button>}{accounts.length > 0 && <button className="button-dark" onClick={() => void onRefreshQuota()}><RefreshCw size={15} /> Refresh quota</button>}<button className="button-primary" onClick={onAdd}><Plus size={17} /> Connect another session</button></div></div>
     <div className="account-summary"><div className="account-stat"><span className="account-stat-icon"><Cloud size={17} /></span><div><b>{accounts.length}</b><span>Connected sessions</span></div></div><div className="account-stat"><span className="account-stat-icon blue"><HardDrive size={17} /></span><div><b>{mountedCount}</b><span>{androidNative ? 'Android Files roots' : 'Mounted drives'}</span></div></div><div className="account-stat account-stat-note"><ShieldCheck size={16} /><span>{androidNative ? 'Sessions are encrypted with Android Keystore.' : 'Sessions are stored encrypted; each drive has its own mount path.'}</span></div></div>
     {!androidNative && mountDriver && <div className={`account-notice driver-notice ${driverInstalled ? 'driver-ready' : 'driver-missing'}`}><HardDrive size={15} /><span>{mountDriver}: {driverInstalled ? (mountDriver === 'macFUSE' ? 'macFUSE and libfuse detected; reinstall is not needed.' : 'detected and available.') : 'not detected on this device.'}</span>{!driverInstalled && <button className="text-action" onClick={() => onSetup(mountDriver)}>{mountDriver === 'macFUSE' ? 'Install macFUSE' : `Set up ${mountDriver}`} <ArrowRight size={14} /></button>}{mountDriver === 'macFUSE' && !driverInstalled && <small className="driver-steps-inline">Install macFUSE, approve its system software in macOS Privacy & Security (or the installer prompt), restart if requested, then try mounting again.</small>}</div>}
     {notice && <div className="account-notice"><ShieldCheck size={15} /> <span>{notice}</span>{!androidNative && !driverInstalled && /macfuse|winfsp|fuse 3/i.test(notice) && <button className="text-action" onClick={() => onSetup(mountDriver)}>Set up {mountDriver} <ArrowRight size={14} /></button>}</div>}
