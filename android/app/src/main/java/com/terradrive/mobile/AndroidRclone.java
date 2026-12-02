@@ -14,6 +14,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Shell-free bridge to the Android/ARM64 rclone binary bundled with the APK. */
 final class AndroidRclone {
@@ -34,11 +37,29 @@ final class AndroidRclone {
     }
 
     String runTransfer(String accountId, String... command) throws Exception {
-        // Large cloud transfers may legitimately take much longer than metadata calls.
-        return runWithTimeout(accountId, 6 * 60 * 60, command);
+        return runTransfer(accountId, null, command);
+    }
+
+    String runTransfer(String accountId, BiConsumer<Long, Long> progress, String... command) throws Exception {
+        // rclone emits periodic byte counters on its diagnostic stream.
+        String[] monitored = new String[command.length + 4];
+        monitored[0] = "--stats";
+        monitored[1] = "1s";
+        monitored[2] = "--stats-one-line";
+        monitored[3] = "--stats-log-level";
+        // Keep NOTICE output for the progress parser; the command itself remains shell-free.
+        String[] withLogLevel = new String[monitored.length + 1];
+        System.arraycopy(monitored, 0, withLogLevel, 0, monitored.length);
+        withLogLevel[4] = "NOTICE";
+        System.arraycopy(command, 0, withLogLevel, 5, command.length);
+        return runWithTimeout(accountId, 6 * 60 * 60, progress, withLogLevel);
     }
 
     private String runWithTimeout(String accountId, long timeoutSeconds, String... command) throws Exception {
+        return runWithTimeout(accountId, timeoutSeconds, null, command);
+    }
+
+    private String runWithTimeout(String accountId, long timeoutSeconds, BiConsumer<Long, Long> progress, String... command) throws Exception {
         String session = store.session(accountId);
         File config = null;
         Process process = null;
@@ -65,12 +86,12 @@ final class AndroidRclone {
             args.add("--config");
             args.add(config.getAbsolutePath());
             args.add("--log-level");
-            args.add("ERROR");
+            args.add(progress == null ? "ERROR" : "NOTICE");
             Collections.addAll(args, command);
             process = new ProcessBuilder(args).redirectErrorStream(true).start();
             ByteArrayOutputStream output = new ByteArrayOutputStream();
             Process running = process;
-            Thread drain = new Thread(() -> drainOutput(running.getInputStream(), output), "terradrive-rclone-output");
+            Thread drain = new Thread(() -> drainOutput(running.getInputStream(), output, progress), "terradrive-rclone-output");
             drain.setDaemon(true);
             drain.start();
             if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
@@ -106,9 +127,11 @@ final class AndroidRclone {
         return "td" + compact.substring(0, Math.min(12, compact.length()));
     }
 
-    private void drainOutput(InputStream input, ByteArrayOutputStream output) {
+    private void drainOutput(InputStream input, ByteArrayOutputStream output, BiConsumer<Long, Long> progress) {
         byte[] buffer = new byte[8192];
         int total = 0;
+        StringBuilder pending = new StringBuilder();
+        Pattern stats = Pattern.compile("Transferred:\\s*([0-9.]+\\s*[A-Za-z]+)\\s*/\\s*([0-9.]+\\s*[A-Za-z]+),\\s*([0-9.]+)%");
         try {
             int read;
             while ((read = input.read(buffer)) != -1) {
@@ -117,8 +140,36 @@ final class AndroidRclone {
                     output.write(buffer, 0, allowed);
                 }
                 total += read;
+                if (progress != null) {
+                    pending.append(new String(buffer, 0, read, StandardCharsets.UTF_8));
+                    int newline;
+                    while ((newline = pending.indexOf("\\n")) >= 0) {
+                        String line = pending.substring(0, newline).trim();
+                        pending.delete(0, newline + 1);
+                        Matcher match = stats.matcher(line);
+                        if (match.find()) {
+                            try { progress.accept(parseBytes(match.group(1)), parseBytes(match.group(2))); }
+                            catch (RuntimeException ignored) { }
+                        }
+                        if (pending.length() > 8192) pending.delete(0, pending.length() - 4096);
+                    }
+                }
             }
         } catch (IOException ignored) { }
+    }
+
+    private static long parseBytes(String value) {
+        Matcher matcher = Pattern.compile("([0-9.]+)\\s*([A-Za-z]+)").matcher(value.trim());
+        if (!matcher.matches()) return 0L;
+        double amount = Double.parseDouble(matcher.group(1));
+        String unit = matcher.group(2).toLowerCase(java.util.Locale.ROOT);
+        int power = 0;
+        if (unit.startsWith("k")) power = 1;
+        else if (unit.startsWith("m")) power = 2;
+        else if (unit.startsWith("g")) power = 3;
+        else if (unit.startsWith("t")) power = 4;
+        double base = unit.endsWith("ib") ? 1024d : 1000d;
+        return (long) (amount * Math.pow(base, power));
     }
 
     static String normalizeSession(String input) {
