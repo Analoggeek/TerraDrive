@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { androidDrive, isAndroidNative } from './services/android-drive';
+import { androidDrive, isAndroidNative, type AndroidTransfer } from './services/android-drive';
 import {
   Activity, ArrowRight, ArrowUpFromLine, Check,
   ChevronRight, CircleHelp, Cloud, CloudOff, Command, File, FileAudio2,
@@ -212,7 +212,7 @@ function App() {
       if (!selectedAccount?.mounted) return setFileNotice('Enable an account before uploading.');
       try {
         const result = await androidDrive.uploadFiles({ accountId: selectedAccount.id, parentPath: folder });
-        if (!result.cancelled) { recordAction(`Uploaded ${result.names?.join(', ') ?? 'files'}`); await refreshFilesNow(); }
+        if (!result.cancelled) { recordAction('Queued ' + (result.queued?.length ?? 0) + ' upload(s)'); await refreshFilesNow(); }
       } catch (error) { setFileNotice(error instanceof Error ? error.message : 'Upload failed.'); }
       return;
     }
@@ -237,7 +237,7 @@ function App() {
     if (isAndroidNative) {
       try {
         const result = await androidDrive.downloadFile({ accountId: selectedAccount.id, path: entry.path });
-        if (!result.cancelled) recordAction(`Downloaded ${result.name || entry.name}`);
+        if (!result.cancelled) recordAction('Queued download: ' + (result.name || entry.name));
       } catch (error) { setFileNotice(error instanceof Error ? error.message : 'Download failed.'); }
       return;
     }
@@ -449,7 +449,7 @@ function App() {
           {accountNotice && <div className="account-notice global-notice"><ShieldCheck size={15} /> <span>{accountNotice}</span>{appInfo?.mountDriver && !appInfo.driverInstalled && /macfuse|winfsp|fuse 3/i.test(accountNotice) && window.terraDesktop && <button className="text-action" onClick={() => void window.terraDesktop?.openSetup(appInfo.mountDriver!)}>Set up {appInfo.mountDriver} <ArrowRight size={14} /></button>}</div>}
           {page === 'overview' && <Overview accounts={accounts} files={entries} recentActions={recentActions} totalQuota={totalQuota} goToFiles={goToFiles} goToDrives={() => setPage('drives')} goToSettings={() => setPage('settings')} openConnect={() => setDialog(true)} androidNative={isAndroidNative} onOpenFile={openFile} />}
           {page === 'files' && <FilesPage accounts={accounts} selectedAccountId={selectedAccount?.id ?? ''} onSelectAccount={(id) => { setSelectedAccountId(id); setFolder(''); setSelectedEntryPath(''); }} files={filesForUi} query={query} folder={folder} setFolder={setFolder} androidNative={isAndroidNative} desktopAvailable={desktopAvailable} loading={filesBusy} notice={fileNotice} onRefresh={refreshFilesNow} onUpload={uploadFiles} onCreateFolder={createFolder} onOpen={openFile} onRename={renameFile} onMove={moveFile} onCopy={copyFile} onDelete={deleteFile} onSelectEntry={(entry) => setSelectedEntryPath(entry.path)} onAccounts={() => setPage('drives')} />}
-          {page === 'transfers' && <TransfersPage actions={recentActions} />}
+          {page === 'transfers' && <TransfersPage actions={recentActions} androidNative={isAndroidNative} />}
           {page === 'drives' && <AccountsPage accounts={accounts} notice={accountNotice} busy={accountsBusy} mountDriver={appInfo?.mountDriver ?? ''} driverInstalled={appInfo?.driverInstalled ?? false} onAdd={() => setDialog(true)} onRefreshQuota={refreshQuotaNow} onMountChange={changeMountState} onRenameAccount={renameAccount} onRemove={removeAccount} androidNative={isAndroidNative} onBrowseAndroid={openAndroidFiles} onOpenMount={(id) => void window.terraDesktop?.openMountFolder(id)} onSetup={(driver) => void window.terraDesktop?.openSetup(driver)} onSelect={(id) => { setSelectedAccountId(id); setPage('files'); }} />}
           {page === 'settings' && <SettingsPage accounts={accounts} launchAtLogin={launchAtLogin} setLaunchAtLogin={setLaunchAtLogin} notifications={notifications} setNotifications={setNotifications} autoMountAccounts={autoMountAccounts} setAutoMountAccounts={setAutoMountAccounts} autoReconnect={autoReconnect} setAutoReconnect={setAutoReconnect} defaultMountLocation={defaultMountLocation} onChooseMountLocation={chooseDefaultMountLocation} onSave={savePreferences} saved={saved} appInfo={appInfo} linkingAccount={linkingAccount} onLinkTeraBox={() => void linkTeraBoxAccount()} notice={accountNotice} onManageAccounts={() => setPage('drives')} onDisconnect={removeAccount} onSetup={(driver) => void window.terraDesktop?.openSetup(driver)} />}
           <footer className="page-footer"><span>TerraDrive <span className="footer-dot">·</span> live account state</span><span>Version {appInfo?.version ?? '0.2.20'} <span className="footer-dot">·</span> {appInfo?.platform ?? 'web preview'}</span></footer>
@@ -510,8 +510,51 @@ function AccountsPage({ accounts, notice, busy, mountDriver, driverInstalled, on
   </section>;
 }
 
-function TransfersPage({ actions }: { actions: RecentAction[] }) {
-  return <section className="content-wrap transfers-content"><div className="eyebrow">FILE ACTIVITY</div><h1>Transfers & activity</h1><p className="intro-copy">Completed uploads and downloads started in TerraDrive are recorded here. File-manager activity is handled directly by your OS.</p><div className="transfer-empty panel"><span className="transfer-empty-icon"><ArrowUpFromLine size={20} /></span><h2>{actions.length ? `${actions.length} recent action${actions.length === 1 ? '' : 's'}` : 'No app transfers yet'}</h2>{actions.length ? <div className="transfer-activity-list">{actions.map((action) => <div key={action.id}><Check size={15} /><b>{action.text}</b><span>{formatDate(action.at)}</span></div>)}</div> : <p>Use Upload or open a file from My files. Each confirmed operation appears here; no placeholder counts are shown.</p>}</div></section>;
+function TransfersPage({ actions, androidNative }: { actions: RecentAction[]; androidNative: boolean }) {
+  const [transfers, setTransfers] = useState<AndroidTransfer[]>([]);
+  const [loading, setLoading] = useState(androidNative);
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    if (!androidNative) return;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const result = await androidDrive.listTransfers();
+        if (active) { setTransfers(result.transfers); setLoading(false); }
+      } catch (error) {
+        if (active) { setNotice(error instanceof Error ? error.message : 'Could not refresh transfers.'); setLoading(false); }
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 2500);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [androidNative]);
+  const cancel = async (id: string) => {
+    try { await androidDrive.cancelTransfer({ transferId: id }); }
+    catch (error) { setNotice(error instanceof Error ? error.message : 'Could not cancel this transfer.'); }
+  };
+  const activeTransfers = transfers.filter((item) => item.state === 'running' || item.state === 'enqueued' || item.state === 'blocked');
+  const history = transfers.filter((item) => !activeTransfers.includes(item));
+  const label = (state: string) => state === 'enqueued' ? 'Queued' : state === 'running' ? 'In progress' : state === 'succeeded' ? 'Completed' : state === 'failed' ? 'Failed' : state === 'cancelled' ? 'Cancelled' : state;
+  const name = (item: AndroidTransfer) => item.current || (item.cloudPath ? item.cloudPath.split('/').pop() : '') || (item.direction === 'upload' ? 'Upload' : 'Download');
+  return <section className="content-wrap transfers-content">
+    <div className="eyebrow">FILE ACTIVITY</div><h1>Transfers & activity</h1>
+    <p className="intro-copy">{androidNative ? 'Android transfers are managed by WorkManager and can continue while TerraDrive is in the background.' : 'Completed uploads and downloads started in TerraDrive are recorded here.'}</p>
+    {androidNative ? <>
+      {notice && <div className="account-notice">{notice}</div>}
+      <div className="transfer-section-heading"><h2>In progress</h2><span>{activeTransfers.length} active</span></div>
+      {activeTransfers.length ? <div className="transfer-cards">{activeTransfers.map((item) => <div className="transfer-card panel" key={item.id}>
+        <div className="transfer-card-top"><span className="transfer-direction"><ArrowUpFromLine size={16} /></span><div className="transfer-card-copy"><b>{name(item)}</b><span>{item.direction === 'upload' ? 'Uploading to cloud' : 'Downloading from cloud'} · {label(item.state)}</span></div><button className="account-action" onClick={() => void cancel(item.id)}>Cancel</button></div>
+        <div className="transfer-progress-track"><span style={{ width: (Math.min(100, item.completed / Math.max(1, item.total) * 100)) + '%' }} /></div>
+        <div className="transfer-progress-meta"><span>{item.state === 'running' ? 'Working in background' : 'Waiting for network'}</span><span>{item.completed}/{item.total}</span></div>
+      </div>)}</div> : <div className="transfer-empty panel"><span className="transfer-empty-icon"><ArrowUpFromLine size={20} /></span><h2>{loading ? 'Loading transfer queue…' : 'No active transfers'}</h2><p>Uploads and downloads started from My files appear here and in Android notifications.</p></div>}
+      <div className="transfer-section-heading"><h2>Transfer history</h2><span>{history.length} tasks</span></div>
+      {history.length ? <div className="transfer-history panel">{history.slice().reverse().map((item) => <div className="transfer-history-row" key={item.id}>
+        <span className={'transfer-history-status ' + item.state}>{item.state === 'succeeded' ? <Check size={14} /> : item.state === 'failed' ? <X size={14} /> : <Activity size={14} />}</span>
+        <div><b>{name(item)}</b><small>{item.direction === 'upload' ? 'Upload' : 'Download'} · {label(item.state)}</small>{item.error && <small className="transfer-error">{item.error}</small>}</div>
+      </div>)}</div> : <p className="transfer-history-empty">Completed and failed tasks will be listed here.</p>}
+    </> : <div className="transfer-empty panel"><span className="transfer-empty-icon"><ArrowUpFromLine size={20} /></span><h2>{actions.length ? actions.length + ' recent actions' : 'No app transfers yet'}</h2>{actions.length ? <div className="transfer-activity-list">{actions.map((action) => <div key={action.id}><Check size={15} /><b>{action.text}</b><span>{formatDate(action.at)}</span></div>)}</div> : <p>Use Upload or open a file from My files. Each confirmed operation appears here; no placeholder counts are shown.</p>}</div>}
+  </section>;
 }
 
 function SettingsPage({ accounts, launchAtLogin, setLaunchAtLogin, notifications, setNotifications, autoMountAccounts, setAutoMountAccounts, autoReconnect, setAutoReconnect, defaultMountLocation, onChooseMountLocation, onSave, saved, appInfo, linkingAccount, onLinkTeraBox, notice, onManageAccounts, onDisconnect, onSetup }: { accounts: TerraAccount[]; launchAtLogin: boolean; setLaunchAtLogin: (value: boolean) => void; notifications: boolean; setNotifications: (value: boolean) => void; autoMountAccounts: boolean; setAutoMountAccounts: (value: boolean) => void; autoReconnect: boolean; setAutoReconnect: (value: boolean) => void; defaultMountLocation: string; onChooseMountLocation: () => void; onSave: () => void; saved: boolean; appInfo: { version: string; platform: string; arch?: string; mountDriver?: string; driverInstalled?: boolean } | null; linkingAccount: boolean; onLinkTeraBox: () => void; notice: string; onManageAccounts: () => void; onDisconnect: (account: TerraAccount) => void; onSetup: (driver: string) => void }) {
