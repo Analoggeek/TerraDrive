@@ -1,3 +1,10 @@
+## TerraDrive 0.2.9 — diagnose and load macFUSE runtime correctly
+
+- Fixed macOS FUSE runtime discovery: macFUSE is no longer reported ready just because its filesystem bundle exists; TerraDrive checks for the `libfuse` runtime library and passes its resolved path to rclone/cgofuse when found in supported install locations.
+- Replaced the generic macFUSE approval advice for `cgofuse: cannot find FUSE` with the actual cause and a concrete recovery step: reinstall/repair the official macFUSE package, complete any OS approval, restart if requested, and retry. This error is about macFUSE's user-space runtime library, not the TeraBox session ID.
+- Retained automatic safe fallback to a clean sibling mount directory if a saved mount folder contains local files. No user files are deleted or moved.
+- Rebuilt desktop and Android release assets.
+
 ## TerraDrive 0.2.8 — recover safely from a non-empty mount folder
 
 - When the saved macOS/Linux mount folder contains local files (including Finder metadata), TerraDrive now preserves it and automatically assigns a clean sibling mount folder instead of failing the drive. The account path is saved, so future app launches reuse the clean location.

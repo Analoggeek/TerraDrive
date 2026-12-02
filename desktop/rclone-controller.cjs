@@ -231,8 +231,22 @@ class RcloneController {
     return this.store.updateQuota(accountId, quota);
   }
 
+  macFuseLibraryPath() {
+    if (this.platform !== 'darwin') return null;
+    const candidates = [
+      '/usr/local/lib/libfuse.2.dylib',
+      '/usr/local/lib/libosxfuse.2.dylib',
+      '/usr/local/lib/libfuse-t.dylib',
+      '/opt/homebrew/lib/libfuse.2.dylib',
+      '/opt/homebrew/lib/libosxfuse.2.dylib',
+      '/opt/homebrew/lib/libfuse-t.dylib',
+      '/opt/homebrew/opt/macfuse/lib/libfuse.2.dylib',
+    ];
+    return candidates.find((candidate) => fsSync.existsSync(candidate)) ?? null;
+  }
+
   mountDriverStatus() {
-    if (this.platform === 'darwin') return fsSync.existsSync('/Library/Filesystems/macfuse.fs');
+    if (this.platform === 'darwin') return fsSync.existsSync('/Library/Filesystems/macfuse.fs') && Boolean(this.macFuseLibraryPath());
     if (this.platform === 'win32') return fsSync.existsSync('C:\\Program Files (x86)\\WinFsp\\bin\\winfsp-x64.dll') || fsSync.existsSync('C:\\Program Files\\WinFsp\\bin\\winfsp-x64.dll');
     try { fsSync.accessSync('/dev/fuse', fsSync.constants.R_OK | fsSync.constants.W_OK); return true; } catch { return false; }
   }
@@ -293,7 +307,10 @@ class RcloneController {
     try {
       logDescriptor = fsSync.openSync(logPath, 'w', 0o600);
       if (this.platform !== 'win32') fsSync.chmodSync(logPath, 0o600);
-      child = this.spawnProcess(binaryPath, args, { detached: true, windowsHide: true, stdio: ['ignore', 'ignore', logDescriptor] });
+      const env = this.platform === 'darwin' && this.macFuseLibraryPath()
+        ? { ...process.env, CGOFUSE_LIBFUSE_PATH: this.macFuseLibraryPath() }
+        : process.env;
+      child = this.spawnProcess(binaryPath, args, { detached: true, windowsHide: true, stdio: ['ignore', 'ignore', logDescriptor], env });
     } finally {
       if (logDescriptor !== undefined) fsSync.closeSync(logDescriptor);
     }
@@ -369,11 +386,22 @@ class RcloneController {
       .replace(/--config\s+[^\s]+/gi, '--config [hidden]')
       .slice(-280);
     const detailSuffix = detail ? ` Details: ${detail}` : '';
+    if (!text && this.platform === 'darwin') {
+      if (!fsSync.existsSync('/Library/Filesystems/macfuse.fs')) {
+        return 'macFUSE is not installed. Install it from the official macFUSE site and approve its system software in macOS when prompted.';
+      }
+      if (!this.macFuseLibraryPath()) {
+        return 'macFUSE’s system extension is present, but its libfuse runtime library is missing. Reinstall the official macFUSE package, complete any macOS approval prompt, and restart TerraDrive.';
+      }
+    }
     if (/401|unauthori[sz]ed|session.{0,20}(expired|invalid)|invalid.{0,20}(cookie|session)|login required/i.test(text)) {
       return 'TeraBox rejected this session. Reconnect the account with a current NDUS value from its browser session.';
     }
     if (/unknown command.{0,40}mount|mount.{0,40}unknown command/i.test(text)) {
       return `This rclone helper was built without the operating system mount command. Install the latest TerraDrive build and try again.${detailSuffix}`;
+    }
+    if (this.platform === 'darwin' && /cgofuse:\s*cannot find FUSE/i.test(text)) {
+      return `TerraDrive could not load macFUSE's user-space libfuse library. The macFUSE system extension may be present, but its runtime library is missing, incompatible, or not loadable. Reinstall the latest official macFUSE package, finish any macOS approval prompt, restart if requested, then restart TerraDrive and retry.${detailSuffix}`;
     }
     if (/device or resource busy|already mounted|mountpoint.{0,40}(not empty|busy)|mount path.{0,30}(busy|not empty)/i.test(text)) {
       return `The mount location is already in use. Unmount the old drive or choose an empty mount folder, then retry.${detailSuffix}`;
