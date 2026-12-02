@@ -518,6 +518,7 @@ function FilesPage({ accounts, selectedAccountId, onSelectAccount, files, query,
   const [sortBy, setSortBy] = useState<'name' | 'modified' | 'size'>('name');
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
+  useEffect(() => setSelectedPaths([]), [folder, selectedAccountId]);
   const selectedEntries = sortedFiles.filter((file) => selectedPaths.includes(file.entry.path)).map((file) => file.entry);
   const sortedFiles = [...files].sort((left, right) => {
     if (sortBy === 'size') return right.entry.sizeBytes - left.entry.sizeBytes;
