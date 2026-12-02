@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -51,6 +52,47 @@ var retryErrorCodes = []int{
 	503, // Service Unavailable
 	504, // Gateway Timeout
 	509, // Bandwidth Limit Exceeded
+}
+
+const maxTransportRetries = 3
+
+func isRetryableTransportError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var networkError net.Error
+	if errors.As(err, &networkError) {
+		return true
+	}
+	message := strings.ToLower(err.Error())
+	for _, fragment := range []string{
+		"forcibly closed by the remote host",
+		"connection reset",
+		"connection aborted",
+		"unexpected eof",
+		"broken pipe",
+		"i/o timeout",
+	} {
+		if strings.Contains(message, fragment) {
+			return true
+		}
+	}
+	return false
+}
+
+func waitForRetry(ctx context.Context, retry int) error {
+	delay := time.Duration(1<<uint(retry-1)) * time.Second
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func (f *Fs) apiExec(ctx context.Context, opts *rest.Opts, res any) error {
@@ -100,11 +142,30 @@ retry:
 
 	resp, err := f.client.Call(ctx, opts)
 	if err != nil {
+		if opts.Method == http.MethodGet && retry < maxTransportRetries && isRetryableTransportError(err) {
+			retry++
+			debug(f.opt, 1, "Transient TeraBox GET error (%d/%d), retrying: %v", retry, maxTransportRetries, err)
+			if waitErr := waitForRetry(ctx, retry); waitErr != nil {
+				return waitErr
+			}
+			goto retry
+		}
 		return err
 	}
 
-	defer func() { _ = resp.Body.Close() }()
-	body, _ := io.ReadAll(resp.Body)
+	body, bodyErr := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if bodyErr != nil {
+		if opts.Method == http.MethodGet && retry < maxTransportRetries && isRetryableTransportError(bodyErr) {
+			retry++
+			debug(f.opt, 1, "Transient TeraBox GET body error (%d/%d), retrying: %v", retry, maxTransportRetries, bodyErr)
+			if waitErr := waitForRetry(ctx, retry); waitErr != nil {
+				return waitErr
+			}
+			goto retry
+		}
+		return bodyErr
+	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		err = fmt.Errorf("http error %d: %v", resp.StatusCode, resp.Status)

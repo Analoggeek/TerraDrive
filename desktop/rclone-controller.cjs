@@ -11,6 +11,14 @@ function safeRemoteName(id) {
   return `td${id.replaceAll('-', '').slice(0, 12)}`;
 }
 
+function isTransientNetworkFailure(value) {
+  return /wsarecv|forcibly closed by (?:the )?remote host|connection reset|connection aborted|unexpected eof|read tcp|broken pipe|i.o timeout/i.test(String(value));
+}
+
+function delay(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
 function decodeMountPath(value) {
   return value.replace(/\\(040|011|012|134)/g, (_match, octal) => String.fromCharCode(parseInt(octal, 8)));
 }
@@ -109,7 +117,7 @@ function parseQuota(text) {
 }
 
 class RcloneController {
-  constructor({ store, resourcesPath, appPath, platform = process.platform, arch = process.arch, processInspector = inspectRcloneProcess, mountPointInspector = inspectMountedPath, terminateProcess = (pid) => process.kill(pid, 'SIGTERM'), spawnProcess = spawn }) {
+  constructor({ store, resourcesPath, appPath, platform = process.platform, arch = process.arch, processInspector = inspectRcloneProcess, mountPointInspector = inspectMountedPath, terminateProcess = (pid) => process.kill(pid, 'SIGTERM'), spawnProcess = spawn, retryDelay = delay }) {
     this.store = store;
     this.resourcesPath = resourcesPath;
     this.appPath = appPath;
@@ -119,9 +127,12 @@ class RcloneController {
     this.mountPointInspector = mountPointInspector;
     this.terminateProcess = terminateProcess;
     this.spawnProcess = spawnProcess;
+    this.retryDelay = retryDelay;
     this.registryPath = path.join(appPath, 'mount-processes.v1.json');
     this.mounts = new Map();
     this.mountWarnings = new Map();
+    this.networkRecoveryAttempts = new Map();
+    this.networkRecoveryGeneration = new Map();
     this.mountPromises = new Map();
     this.unmountPromises = new Map();
     this.mountQueue = Promise.resolve();
@@ -274,6 +285,14 @@ class RcloneController {
 
   async listAccounts() {
     const accounts = await this.store.list();
+    for (const account of accounts) {
+      if (!this.isAccountMounted(account.id)) continue;
+      const logPath = path.join(this.appPath, 'logs', `mount-${account.id}.log`);
+      const output = await this.readMountLog(logPath);
+      if (/size of upload file more than allowed free plan limit\s*\(4gb\)/i.test(output)) {
+        this.mountWarnings.set(account.id, this.mountPrerequisiteMessage(output));
+      }
+    }
     return accounts.map((account) => ({
       ...account,
       mounted: this.isAccountMounted(account.id),
@@ -345,10 +364,12 @@ class RcloneController {
     }
     const pending = this.mountPromises.get(accountId);
     if (pending) return pending;
-    const task = this.mountQueue.catch(() => undefined).then(() => this.startMountAccount(accountId));
+    const task = this.mountQueue.catch(() => undefined).then(() => this.startMountWithRetry(accountId));
     this.mountQueue = task.then(() => undefined, () => undefined);
     const tracked = task.then((result) => {
       this.mountWarnings.delete(accountId);
+      this.networkRecoveryAttempts.delete(accountId);
+      this.networkRecoveryGeneration.set(accountId, (this.networkRecoveryGeneration.get(accountId) ?? 0) + 1);
       return result;
     }, (error) => {
       this.mountWarnings.set(accountId, error instanceof Error ? error.message : 'The drive could not be mounted.');
@@ -358,6 +379,37 @@ class RcloneController {
     });
     this.mountPromises.set(accountId, tracked);
     return tracked;
+  }
+
+  async startMountWithRetry(accountId) {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await this.startMountAccount(accountId);
+      } catch (error) {
+        if (attempt >= 1 || !isTransientNetworkFailure(error instanceof Error ? error.message : error)) throw error;
+        await this.retryDelay(1200);
+      }
+    }
+  }
+
+  scheduleNetworkRecovery(accountId) {
+    const attempt = this.networkRecoveryAttempts.get(accountId) ?? 0;
+    if (attempt >= 2) return;
+    this.networkRecoveryAttempts.set(accountId, attempt + 1);
+    const generation = (this.networkRecoveryGeneration.get(accountId) ?? 0) + 1;
+    this.networkRecoveryGeneration.set(accountId, generation);
+    void (async () => {
+      await this.retryDelay(1500 * (attempt + 1));
+      if (this.networkRecoveryGeneration.get(accountId) !== generation
+        || this.isAccountMounted(accountId)
+        || this.mountPromises.has(accountId)
+        || this.unmountPromises.has(accountId)) return;
+      try {
+        await this.mountAccount(accountId);
+      } catch (error) {
+        if (isTransientNetworkFailure(error instanceof Error ? error.message : error)) this.scheduleNetworkRecovery(accountId);
+      }
+    })();
   }
 
   async startMountAccount(accountId) {
@@ -466,12 +518,17 @@ class RcloneController {
       child.once('error', async () => fail(await this.readMountLog(logPath)));
       child.once('exit', async () => {
         const output = await this.readMountLog(logPath);
+        let recoverTransientFailure = false;
         if (this.mounts.get(accountId) === entry) {
           this.mounts.delete(accountId);
-          if (entry.ready) this.mountWarnings.set(accountId, this.mountPrerequisiteMessage(output));
+          if (entry.ready) {
+            this.mountWarnings.set(accountId, this.mountPrerequisiteMessage(output));
+            recoverTransientFailure = isTransientNetworkFailure(output);
+          }
         }
         await this.forgetMountProcess(accountId, child.pid).catch(() => undefined);
         await this.cleanTemporaryConfig(config.directory);
+        if (recoverTransientFailure) this.scheduleNetworkRecovery(accountId);
         fail(output);
       });
       void checkLog();
@@ -499,6 +556,12 @@ class RcloneController {
       .replace(/--config\s+[^\s]+/gi, '--config [hidden]')
       .slice(-280);
     const detailSuffix = detail ? ` Details: ${detail}` : '';
+    if (/size of upload file more than allowed free plan limit\s*\(4gb\)/i.test(text)) {
+      return `TeraBox free accounts reject a single file larger than 4GB. This is an upload-plan limit, not a WinFsp/macFUSE mount failure; the drive can remain mounted, but this file will not upload unless you split it into smaller files or use a plan that allows larger uploads.${detailSuffix}`;
+    }
+    if (isTransientNetworkFailure(text)) {
+      return `TeraBox temporarily closed the network connection during drive startup. TerraDrive retries this kind of failure automatically; if it continues, check the internet connection or retry when TeraBox is reachable.${detailSuffix}`;
+    }
     if (!text && this.platform === 'darwin') {
       if (!fsSync.existsSync('/Library/Filesystems/macfuse.fs')) {
         return 'macFUSE is not installed. Install it from the official macFUSE site and approve its system software in macOS when prompted.';
@@ -539,6 +602,8 @@ class RcloneController {
   }
 
   unmountAccount(accountId) {
+    this.networkRecoveryGeneration.set(accountId, (this.networkRecoveryGeneration.get(accountId) ?? 0) + 1);
+    this.networkRecoveryAttempts.delete(accountId);
     const existing = this.unmountPromises.get(accountId);
     if (existing) return existing;
     const task = (async () => {

@@ -24,7 +24,9 @@ test('distinguishes mount-driver failures from rejected sessions', () => {
   const makeController = (platform) => new RcloneController({ store: {}, resourcesPath: '', appPath: '', platform });
   assert.match(makeController('darwin').mountPrerequisiteMessage('macFUSE system extension was blocked'), /macFUSE.*Privacy & Security/i);
   assert.match(makeController('darwin').mountPrerequisiteMessage('DEBUG : Mounting on "/Users/me/TeraDrive"'), /macOS did not register a live filesystem/i);
+  assert.match(makeController('win32').mountPrerequisiteMessage('Size of upload file more than allowed free plan limit (4GB)'), /single file larger than 4GB.*drive can remain mounted/i);
   assert.match(makeController('win32').mountPrerequisiteMessage('WinFsp driver unavailable'), /WinFsp/i);
+  assert.match(makeController('win32').mountPrerequisiteMessage('wsarecv: An existing connection was forcibly closed by the remote host'), /TeraBox temporarily closed the network connection/i);
   assert.match(makeController('linux').mountPrerequisiteMessage('FUSE permission denied'), /FUSE 3/i);
   assert.match(makeController('darwin').mountPrerequisiteMessage('401 unauthorized'), /rejected this session/i);
   assert.match(makeController('darwin').mountPrerequisiteMessage('CRITICAL: failed to mount FUSE fs: cgofuse: cannot find FUSE'), /could not load macFUSE.*libfuse/i);
@@ -34,6 +36,51 @@ test('distinguishes mount-driver failures from rejected sessions', () => {
   const detailed = makeController('darwin').mountPrerequisiteMessage('ERROR: macFUSE mount failed: ndus=secret-value cookie=secret-cookie');
   assert.match(detailed, /Privacy & Security/i);
   assert.doesNotMatch(detailed, /secret-value|secret-cookie/i);
+});
+
+test('retries a temporary TeraBox connection reset during mount startup', async (t) => {
+  const fs = require('node:fs/promises');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { EventEmitter } = require('node:events');
+  const { writeSync } = require('node:fs');
+  const { RcloneController } = require('../desktop/rclone-controller.cjs');
+  const appPath = await fs.mkdtemp(path.join(os.tmpdir(), 'terradrive-network-retry-test-'));
+  t.after(() => fs.rm(appPath, { recursive: true, force: true }));
+  const account = { id: 'account-retry', email: 'test@example.com', mountPath: path.join(appPath, 'drive') };
+  let spawnCount = 0;
+  let mountIsActive = false;
+  const controller = new RcloneController({
+    store: { get: async () => account, getSession: async () => 'test-session' },
+    resourcesPath: appPath,
+    appPath,
+    platform: 'win32',
+    mountPointInspector: async () => mountIsActive,
+    retryDelay: async () => undefined,
+    spawnProcess: (_binary, _args, options) => {
+      spawnCount += 1;
+      const child = new EventEmitter();
+      child.pid = 1200 + spawnCount;
+      child.exitCode = null;
+      child.unref = () => undefined;
+      child.kill = () => true;
+      if (spawnCount === 1) {
+        writeSync(options.stdio[2], 'CRITICAL: Failed to create file system for remote: read tcp: wsarecv: An existing connection was forcibly closed by the remote host\\n');
+        setImmediate(() => { child.exitCode = 1; child.emit('exit', 1, null); });
+      } else {
+        writeSync(options.stdio[2], 'INFO : TeraBox: Mounting on local mount path\\n');
+        setTimeout(() => { mountIsActive = true; }, 100);
+      }
+      return child;
+    },
+  });
+  controller.mountDriverStatus = () => true;
+  controller.getBinaryPath = () => '/fake/rclone.exe';
+  controller.writeTemporaryConfig = async () => ({ directory: path.join(appPath, 'temporary'), configPath: 'fake.conf', remote: 'tdaccount' });
+  controller.cleanTemporaryConfig = async () => undefined;
+  const result = await controller.mountAccount(account.id);
+  assert.equal(result.mounted, true);
+  assert.equal(spawnCount, 2);
 });
 
 test('refuses to start a second helper when the OS already has a mount at the target path', async (t) => {
@@ -78,6 +125,27 @@ test('surfaces automatic mount failures in the saved-account state', async (t) =
   const [listed] = await controller.listAccounts();
   assert.equal(listed.mounted, false);
   assert.match(listed.mountWarning, /macFUSE is not installed/i);
+});
+
+test('surfaces the 4GB free-plan rejection as an upload warning without marking the drive unmounted', async (t) => {
+  const fs = require('node:fs/promises');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { RcloneController } = require('../desktop/rclone-controller.cjs');
+  const appPath = await fs.mkdtemp(path.join(os.tmpdir(), 'terradrive-upload-limit-test-'));
+  t.after(() => fs.rm(appPath, { recursive: true, force: true }));
+  const account = { id: 'account-upload-limit', email: 'test@example.com', mountPath: path.join(appPath, 'drive') };
+  const logDir = path.join(appPath, 'logs');
+  await fs.mkdir(logDir, { recursive: true });
+  await fs.writeFile(path.join(logDir, `mount-${account.id}.log`), 'ERROR : upload: Size of upload file more than allowed free plan limit (4GB)\\n');
+  const controller = new RcloneController({
+    store: { list: async () => [account] }, resourcesPath: appPath, appPath, platform: 'win32',
+  });
+  controller.mounts.set(account.id, { ready: true });
+  const [listed] = await controller.listAccounts();
+  assert.equal(listed.mounted, true);
+  assert.match(listed.mountWarning, /free accounts reject a single file larger than 4GB/i);
+  assert.match(listed.mountWarning, /not a WinFsp\/macFUSE mount failure/i);
 });
 
 test('reattaches to the saved detached mount process instead of trying to mount twice', async (t) => {

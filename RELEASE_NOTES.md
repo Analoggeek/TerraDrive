@@ -1,3 +1,10 @@
+## TerraDrive 0.2.14 — retry temporary TeraBox disconnects and explain the 4GB limit
+
+- The TeraBox backend now retries transient GET connection resets/EOFs with bounded exponential backoff. Mount startup also retries one time after a transient connection failure, and an unexpected post-mount network exit gets a small, bounded recovery attempt on both Windows and macOS.
+- A failed remote request no longer gets mislabeled as WinFsp/macFUSE setup. The account notice identifies a TeraBox/network interruption and keeps the helper’s redacted error details.
+- The 4GB free-plan upload rejection is now explained as a TeraBox per-file plan limit, not a mount failure. While mounted, TerraDrive surfaces the backend’s limit error in the account notice. Larger single files still cannot be uploaded on the free plan; the app does not bypass TeraBox’s limit.
+- Node tests cover startup retries, existing mount checks, and the plan-limit diagnostic. A native Go regression test was added for a reset during login; the installer workflow builds the Go helper, but Go tests were not run in this sandbox because no Go toolchain is installed. No physical Windows/Mac device was available for live mount verification.
+
 ## TerraDrive 0.2.13 — verify real mount state and stop repeated macFUSE setup prompts
 
 - Fixed a false-ready condition: rclone logs “Mounting on” before its FUSE mount call succeeds. TerraDrive now verifies the target path in macOS/Linux mount tables (and the Windows drive path) before showing Mounted, then confirms it remains mounted.
