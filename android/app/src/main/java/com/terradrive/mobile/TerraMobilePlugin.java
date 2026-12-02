@@ -255,7 +255,7 @@ public final class TerraMobilePlugin extends Plugin {
                     try {
                         long bytes = copyUriToFile(uri, local);
                         if (bytes > 4L * 1024L * 1024L * 1024L) throw new IOException("Files larger than 4 GiB are not supported yet.");
-                        rclone.run(accountId, "copyto", local.getAbsolutePath(), rclone.remotePath(accountId, joinCloudPath(parentPath, name)));
+                        rclone.runTransfer(accountId, "copyto", local.getAbsolutePath(), rclone.remotePath(accountId, joinCloudPath(parentPath, name)));
                         uploaded.put(name);
                     } finally { local.delete(); }
                 }
@@ -291,7 +291,7 @@ public final class TerraMobilePlugin extends Plugin {
             File local = null;
             try {
                 local = File.createTempFile("terradrive-download-", ".part", getContext().getCacheDir());
-                rclone.run(accountId, "copyto", rclone.remotePath(accountId, path), local.getAbsolutePath());
+                rclone.runTransfer(accountId, "copyto", rclone.remotePath(accountId, path), local.getAbsolutePath());
                 try (java.io.InputStream input = new java.io.FileInputStream(local);
                      java.io.OutputStream output = getContext().getContentResolver().openOutputStream(destination, "w")) {
                     if (output == null) throw new IOException("Android could not open the selected destination.");
@@ -382,7 +382,7 @@ public final class TerraMobilePlugin extends Plugin {
             try {
                 JSONObject entry = findAndroidEntry(accountId, source);
                 String operation = entry.optBoolean("IsDir") ? "copy" : "copyto";
-                rclone.run(accountId, operation, rclone.remotePath(accountId, source), rclone.remotePath(accountId, destination));
+                rclone.runTransfer(accountId, operation, rclone.remotePath(accountId, source), rclone.remotePath(accountId, destination));
                 call.resolve();
             } catch (Exception exception) { call.reject("Could not copy this TeraBox item."); }
         }, "terradrive-copy-file").start();
