@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+<defs><linearGradient id="g" x1="16" y1="12" x2="112" y2="116" gradientUnits="userSpaceOnUse"><stop stop-color="#D4FFB7"/><stop offset=".55" stop-color="#8FE06D"/><stop offset="1" stop-color="#39B879"/></linearGradient><linearGradient id="b" x1="20" y1="20" x2="108" y2="108" gradientUnits="userSpaceOnUse"><stop stop-color="#263C2D"/><stop offset="1" stop-color="#14251C"/></linearGradient></defs>
+<rect x="5" y="5" width="118" height="118" rx="34" fill="url(#b)" stroke="#45664A" stroke-width="2"/>
+<path d="M28 43.5C28 39.91 30.91 37 34.5 37H93.5C97.09 37 100 39.91 100 43.5V50H28V43.5Z" fill="url(#g)"/>
+<path d="M28 55H100V84.5C100 88.09 97.09 91 93.5 91H34.5C30.91 91 28 88.09 28 84.5V55Z" fill="url(#g)" opacity=".94"/>
+<path d="M47 37V91M81 37V91" stroke="#183322" stroke-width="5" stroke-linecap="round" opacity=".72"/>
+<path d="M28 55H100" stroke="#183322" stroke-width="5" opacity=".72"/>
+<path d="M47 102H81" stroke="#B8F69B" stroke-width="5" stroke-linecap="round"/>
+<circle cx="91" cy="102" r="4" fill="#B8F69B"/>
+</svg>
