@@ -66,7 +66,10 @@ public final class TerraTransferWorker extends Worker {
                 ensureRemoteMissing(accountId, destination);
                 setProgressAsync(new Data.Builder().putInt("completed", 0).putInt("total", 1).putString("current", name).build());
                 setForeground(createForegroundInfo(direction, "Uploading " + name));
-                rclone.runTransfer(accountId, "copyto", temp.getAbsolutePath(), rclone.remotePath(accountId, destination));
+                rclone.runTransfer(accountId, (done, total) -> setProgressAsync(new Data.Builder()
+                        .putLong("bytesDone", done).putLong("bytesTotal", total)
+                        .putString("current", name).build()),
+                        "copyto", temp.getAbsolutePath(), rclone.remotePath(accountId, destination));
                 setProgressAsync(new Data.Builder().putInt("completed", 1).putInt("total", 1).putString("current", name).build());
             } else if ("download".equals(direction)) {
                 String cloudPath = safePath(getInputData().getString(KEY_PATH));
@@ -75,7 +78,10 @@ public final class TerraTransferWorker extends Worker {
                 temp = File.createTempFile("terradrive-download-", ".part", getApplicationContext().getCacheDir());
                 setProgressAsync(new Data.Builder().putInt("completed", 0).putInt("total", 1).putString("current", name).build());
                 setForeground(createForegroundInfo(direction, "Downloading " + name));
-                rclone.runTransfer(accountId, "copyto", rclone.remotePath(accountId, cloudPath), temp.getAbsolutePath());
+                rclone.runTransfer(accountId, (done, total) -> setProgressAsync(new Data.Builder()
+                        .putLong("bytesDone", done).putLong("bytesTotal", total)
+                        .putString("current", name).build()),
+                        "copyto", rclone.remotePath(accountId, cloudPath), temp.getAbsolutePath());
                 if (temp.length() > MAX_FILE_BYTES) throw new IOException("Files larger than 4 GiB are not supported yet.");
                 try (InputStream input = new java.io.FileInputStream(temp);
                      OutputStream output = getApplicationContext().getContentResolver().openOutputStream(uri, "w")) {
