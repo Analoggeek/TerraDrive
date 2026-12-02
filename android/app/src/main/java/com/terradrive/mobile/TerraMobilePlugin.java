@@ -18,6 +18,15 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import androidx.work.Constraints;
+import androidx.work.Data;
+import androidx.work.ExistingWorkPolicy;
+import androidx.work.NetworkType;
+import androidx.work.OneTimeWorkRequest;
+import androidx.work.WorkInfo;
+import androidx.work.WorkManager;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -246,27 +255,25 @@ public final class TerraMobilePlugin extends Plugin {
         if (data.getClipData() != null) {
             for (int i = 0; i < data.getClipData().getItemCount(); i++) selected.add(data.getClipData().getItemAt(i).getUri());
         } else if (data.getData() != null) selected.add(data.getData());
-        new Thread(() -> {
-            JSONArray uploaded = new JSONArray();
-            try {
-                for (Uri uri : selected) {
-                    String name = safeCloudName(displayName(uri));
-                    File local = File.createTempFile("terradrive-upload-", ".part", getContext().getCacheDir());
-                    try {
-                        long bytes = copyUriToFile(uri, local);
-                        if (bytes > 4L * 1024L * 1024L * 1024L) throw new IOException("Files larger than 4 GiB are not supported yet.");
-                        String remoteDestination = joinCloudPath(parentPath, name);
-                        ensureRemoteMissing(accountId, remoteDestination);
-                        rclone.runTransfer(accountId, "copyto", local.getAbsolutePath(), rclone.remotePath(accountId, remoteDestination));
-                        uploaded.put(name);
-                    } finally { local.delete(); }
-                }
-                JSObject response = new JSObject();
-                response.put("cancelled", false);
-                response.put("names", uploaded);
-                call.resolve(response);
-            } catch (Exception exception) { call.reject(exception.getMessage() == null ? "Upload failed. Check the network and try again." : exception.getMessage()); }
-        }, "terradrive-upload").start();
+        try {
+            JSONArray queued = new JSONArray();
+            int grantedFlags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            for (Uri uri : selected) {
+                getContext().getContentResolver().takePersistableUriPermission(uri, grantedFlags & Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                String name = safeCloudName(displayName(uri));
+                UUID transferId = enqueueTransfer(accountId, "upload", uri.toString(), parentPath, "");
+                JSONObject item = new JSONObject();
+                item.put("id", transferId.toString());
+                item.put("name", name);
+                queued.put(item);
+            }
+            JSObject response = new JSObject();
+            response.put("cancelled", false);
+            response.put("queued", queued);
+            call.resolve(response);
+        } catch (Exception exception) {
+            call.reject(exception.getMessage() == null ? "Could not queue this upload. Select a source that supports persistent access." : exception.getMessage());
+        }
     }
 
     @PluginMethod public void downloadFile(PluginCall call) {
@@ -289,26 +296,72 @@ public final class TerraMobilePlugin extends Plugin {
         String accountId = call.getString("accountId", "");
         String path = safeCloudPath(call.getString("path", ""));
         Uri destination = result.getData().getData();
+        try {
+            int grantedFlags = result.getData().getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            getContext().getContentResolver().takePersistableUriPermission(destination, grantedFlags);
+            UUID transferId = enqueueTransfer(accountId, "download", destination.toString(), "", path);
+            JSObject response = new JSObject();
+            response.put("cancelled", false);
+            response.put("transferId", transferId.toString());
+            response.put("name", path.substring(path.lastIndexOf('/') + 1));
+            call.resolve(response);
+        } catch (Exception exception) {
+            call.reject("Could not queue this download. Choose a destination that supports persistent document access.");
+        }
+    }
+
+
+    private UUID enqueueTransfer(String accountId, String direction, String uri, String parentPath, String cloudPath) {
+        Data input = new Data.Builder()
+                .putString(TerraTransferWorker.KEY_ACCOUNT, accountId)
+                .putString(TerraTransferWorker.KEY_DIRECTION, direction)
+                .putString(TerraTransferWorker.KEY_URI, uri)
+                .putString(TerraTransferWorker.KEY_PARENT, parentPath)
+                .putString(TerraTransferWorker.KEY_PATH, cloudPath)
+                .build();
+        Constraints constraints = new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build();
+        OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(TerraTransferWorker.class)
+                .setInputData(input)
+                .setConstraints(constraints)
+                .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .addTag(TerraTransferWorker.TAG)
+                .build();
+        WorkManager.getInstance(getContext()).enqueueUniqueWork("terradrive-transfer-" + request.getId(), ExistingWorkPolicy.KEEP, request);
+        return request.getId();
+    }
+
+    @PluginMethod public void listTransfers(PluginCall call) {
         new Thread(() -> {
-            File local = null;
             try {
-                local = File.createTempFile("terradrive-download-", ".part", getContext().getCacheDir());
-                rclone.runTransfer(accountId, "copyto", rclone.remotePath(accountId, path), local.getAbsolutePath());
-                try (java.io.InputStream input = new java.io.FileInputStream(local);
-                     java.io.OutputStream output = getContext().getContentResolver().openOutputStream(destination, "w")) {
-                    if (output == null) throw new IOException("Android could not open the selected destination.");
-                    byte[] buffer = new byte[64 * 1024];
-                    int count;
-                    while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
-                    output.flush();
+                java.util.List<WorkInfo> infos = WorkManager.getInstance(getContext())
+                        .getWorkInfosByTag(TerraTransferWorker.TAG).get(10, TimeUnit.SECONDS);
+                JSONArray transfers = new JSONArray();
+                for (WorkInfo info : infos) {
+                    JSONObject item = new JSONObject();
+                    item.put("id", info.getId().toString());
+                    item.put("state", info.getState().name().toLowerCase(java.util.Locale.ROOT));
+                    item.put("direction", info.getInputData().getString(TerraTransferWorker.KEY_DIRECTION));
+                    item.put("accountId", info.getInputData().getString(TerraTransferWorker.KEY_ACCOUNT));
+                    item.put("cloudPath", info.getInputData().getString(TerraTransferWorker.KEY_PATH));
+                    item.put("completed", info.getProgress().getInt("completed", 0));
+                    item.put("total", info.getProgress().getInt("total", 1));
+                    item.put("current", info.getProgress().getString("current"));
+                    item.put("error", info.getOutputData().getString("error"));
+                    transfers.put(item);
                 }
                 JSObject response = new JSObject();
-                response.put("cancelled", false);
-                response.put("name", path.substring(path.lastIndexOf('/') + 1));
+                response.put("transfers", transfers);
                 call.resolve(response);
-            } catch (Exception exception) { call.reject("Download failed. Check the destination and network."); }
-            finally { if (local != null) local.delete(); }
-        }, "terradrive-download").start();
+            } catch (Exception exception) { call.reject("Could not read the transfer queue."); }
+        }, "terradrive-transfer-list").start();
+    }
+
+    @PluginMethod public void cancelTransfer(PluginCall call) {
+        String id = call.getString("transferId", "");
+        try {
+            WorkManager.getInstance(getContext()).cancelWorkById(UUID.fromString(id));
+            call.resolve();
+        } catch (Exception exception) { call.reject("Could not cancel this transfer."); }
     }
 
     private String displayName(Uri uri) throws IOException {
