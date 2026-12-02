@@ -237,12 +237,33 @@ class RcloneController {
     try { fsSync.accessSync('/dev/fuse', fsSync.constants.R_OK | fsSync.constants.W_OK); return true; } catch { return false; }
   }
 
+  async prepareMountPath(account) {
+    if (this.platform === 'win32') return account;
+    const currentPath = path.resolve(account.mountPath);
+    await fs.mkdir(currentPath, { recursive: true });
+    if ((await fs.readdir(currentPath)).length === 0) return account;
+
+    const accounts = await this.store.list();
+    const claimedPaths = new Set(accounts.filter((item) => item.id !== account.id).map((item) => path.resolve(item.mountPath)));
+    const baseName = `${path.basename(currentPath)}-drive`;
+    for (let index = 1; index <= 100; index += 1) {
+      const candidate = path.join(path.dirname(currentPath), index === 1 ? baseName : `${baseName}-${index}`);
+      if (claimedPaths.has(path.resolve(candidate))) continue;
+      await fs.mkdir(candidate, { recursive: true });
+      if ((await fs.readdir(candidate)).length !== 0) continue;
+      const updated = await this.store.updateMountPath(account.id, candidate);
+      return { ...account, ...updated, mountPath: candidate };
+    }
+    throw new Error('The saved mount folder contains local files and no empty alternative could be created. Move or rename that folder, then retry.');
+  }
+
   async mountAccount(accountId) {
     if (this.mounts.has(accountId)) return { mounted: true };
-    const account = await this.store.get(accountId);
+    let account = await this.store.get(accountId);
     if (!this.mountDriverStatus()) throw new Error(this.mountPrerequisiteMessage());
     const sessionCookie = await this.store.getSession(accountId);
     const binaryPath = this.getBinaryPath();
+    account = await this.prepareMountPath(account);
     const config = await this.writeTemporaryConfig(accountId, sessionCookie);
     try {
       if (this.platform !== 'win32') {
@@ -327,7 +348,7 @@ class RcloneController {
     });
 
     await this.cleanTemporaryConfig(config.directory);
-    return { mounted: true };
+    return { mounted: true, mountPath: account.mountPath };
     } catch (error) {
       const entry = this.mounts.get(accountId);
       if (entry && !entry.ready) {

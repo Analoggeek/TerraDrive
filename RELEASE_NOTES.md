@@ -1,3 +1,10 @@
+## TerraDrive 0.2.8 — recover safely from a non-empty mount folder
+
+- When the saved macOS/Linux mount folder contains local files (including Finder metadata), TerraDrive now preserves it and automatically assigns a clean sibling mount folder instead of failing the drive. The account path is saved, so future app launches reuse the clean location.
+- The Accounts & drives screen confirms the mount location selected. No local files are deleted or moved.
+- Confirmed saved desktop sessions remain encrypted in the local OS credential-backed store; ordinary app/PC restarts do not require entering the session again. A revoked/expired TeraBox session still needs reconnecting.
+- Bumped the Android build version and rebuilt platform installers.
+
 ## TerraDrive 0.2.7 — correct Android top inset spacing
 
 - Removed the extra safe-area top padding from the Android app shell and mobile header. The native Android window already keeps the WebView below the status bar, so applying the top inset again had pushed the header and page content too far down.

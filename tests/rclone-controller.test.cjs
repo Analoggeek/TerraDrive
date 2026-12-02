@@ -50,6 +50,47 @@ test('reattaches to the saved detached mount process instead of trying to mount 
   assert.equal(controller.mounts.get(account.id).persistent, true);
 });
 
+test('moves a mount to a clean sibling when its saved folder contains local files', async (t) => {
+  const fs = require('node:fs/promises');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { EventEmitter } = require('node:events');
+  const { writeSync } = require('node:fs');
+  const { RcloneController } = require('../desktop/rclone-controller.cjs');
+  const appPath = await fs.mkdtemp(path.join(os.tmpdir(), 'terradrive-nonempty-mount-test-'));
+  t.after(() => fs.rm(appPath, { recursive: true, force: true }));
+  const originalPath = path.join(appPath, 'TerraDrive', 'account-drive');
+  await fs.mkdir(originalPath, { recursive: true });
+  await fs.writeFile(path.join(originalPath, 'keep-me.txt'), 'user data');
+  const account = { id: 'account-local', email: 'test@example.com', mountPath: originalPath };
+  const store = {
+    account,
+    get: async () => store.account,
+    list: async () => [store.account],
+    getSession: async () => 'test-session',
+    updateMountPath: async (_id, mountPath) => { store.account = { ...store.account, mountPath }; return store.account; },
+  };
+  const controller = new RcloneController({
+    store, resourcesPath: appPath, appPath,
+    spawnProcess: (_binary, _args, options) => {
+      const child = new EventEmitter(); child.pid = 790; child.exitCode = null;
+      child.unref = () => undefined; child.kill = () => true;
+      writeSync(options.stdio[2], 'INFO : TeraBox: Mounting on local mount path\\n');
+      return child;
+    },
+  });
+  controller.mountDriverStatus = () => true;
+  controller.getBinaryPath = () => '/fake/rclone';
+  controller.writeTemporaryConfig = async () => ({ directory: path.join(appPath, 'temporary'), configPath: 'fake.conf', remote: 'tdaccount' });
+  controller.cleanTemporaryConfig = async () => undefined;
+  const result = await controller.mountAccount(account.id);
+  assert.equal(result.mounted, true);
+  assert.equal(result.mountPath, `${originalPath}-drive`);
+  assert.equal(store.account.mountPath, result.mountPath);
+  assert.equal(await fs.readFile(path.join(originalPath, 'keep-me.txt'), 'utf8'), 'user data');
+  assert.deepEqual(await fs.readdir(result.mountPath), []);
+});
+
 test('starts a detached mount so app exit does not own its lifetime, and explicit unmount stops it', async (t) => {
   const fs = require('node:fs/promises');
   const os = require('node:os');
@@ -81,7 +122,7 @@ test('starts a detached mount so app exit does not own its lifetime, and explici
   controller.getBinaryPath = () => '/fake/rclone';
   controller.writeTemporaryConfig = async () => ({ directory: path.join(appPath, 'temporary'), configPath: 'fake.conf', remote: 'tdaccount' });
   controller.cleanTemporaryConfig = async () => undefined;
-  assert.deepEqual(await controller.mountAccount(account.id), { mounted: true });
+  assert.deepEqual(await controller.mountAccount(account.id), { mounted: true, mountPath: account.mountPath });
   assert.equal(spawnOptions.detached, true);
   assert.equal(spawnOptions.stdio[0], 'ignore');
   assert.equal(spawnOptions.stdio[1], 'ignore');

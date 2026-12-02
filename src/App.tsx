@@ -268,13 +268,14 @@ function App() {
   async function changeMountState(accountId: string, mounted: boolean) {
     if (!window.terraDesktop && !isAndroidNative) return setAccountNotice('Mounting is available in the installed app.');
     try {
+      let mountResult: { mounted: boolean; mountPath?: string } | undefined;
       if (isAndroidNative) await androidDrive.setMounted({ accountId, mounted: !mounted });
       else if (mounted) await window.terraDesktop!.accounts.unmount(accountId);
-      else await window.terraDesktop!.accounts.mount(accountId);
+      else mountResult = await window.terraDesktop!.accounts.mount(accountId);
       await refreshAccountsNow();
       setSelectedAccountId(accountId);
       setFolder('');
-      setAccountNotice(mounted ? (isAndroidNative ? 'Account hidden from Android Files.' : 'Drive unmounted.') : (isAndroidNative ? 'Account is available in Android Files.' : 'Drive mounted and ready.'));
+      setAccountNotice(mounted ? (isAndroidNative ? 'Account hidden from Android Files.' : 'Drive unmounted.') : (isAndroidNative ? 'Account is available in Android Files.' : mountResult?.mountPath ? `Drive mounted at ${mountResult.mountPath}.` : 'Drive mounted and ready.'));
     } catch (error) {
       setAccountNotice(error instanceof Error ? error.message : 'Could not mount the drive.');
     }

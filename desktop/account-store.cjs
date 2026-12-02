@@ -72,6 +72,19 @@ class AccountStore {
     return safe;
   }
 
+  async updateMountPath(accountId, mountPath) {
+    const accounts = await this.readAll();
+    const index = accounts.findIndex((item) => item.id === accountId);
+    if (index < 0) throw new Error('Drive account not found.');
+    if (accounts.some((item, itemIndex) => itemIndex !== index && path.resolve(item.mountPath) === path.resolve(mountPath))) {
+      throw new Error('That mount folder is already assigned to another account.');
+    }
+    accounts[index] = { ...accounts[index], mountPath };
+    await this.writeAll(accounts);
+    const { encryptedSession: _secret, ...safe } = accounts[index];
+    return safe;
+  }
+
   async updateQuota(accountId, quota) {
     const accounts = await this.readAll();
     const index = accounts.findIndex((item) => item.id === accountId);
