@@ -10,7 +10,7 @@ on:
       release_tag:
         description: Semver tag for this release (for example v0.1.0)
         type: string
-        default: v0.2.12
+        default: v0.2.13
   push:
     branches:
       - main
@@ -169,7 +169,7 @@ jobs:
           fi
           ./gradlew assembleRelease 2>&1 | tee ../android-gradle-build.log
           mkdir -p ../release
-          cp app/build/outputs/apk/release/app-release.apk ../release/TerraDrive-Android-0.2.12.apk
+          cp app/build/outputs/apk/release/app-release.apk ../release/TerraDrive-Android-0.2.13.apk
       - name: Surface Android package logs on failure
         if: failure()
         shell: bash
@@ -185,7 +185,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: terradrive-Android-APK
-          path: release/TerraDrive-Android-0.2.12.apk
+          path: release/TerraDrive-Android-0.2.13.apk
           if-no-files-found: error
           retention-days: 30
 

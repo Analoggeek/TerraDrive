@@ -7,6 +7,7 @@ declare global {
     mountPath: string;
     quota: { totalBytes: number; usedBytes: number } | null;
     mounted: boolean;
+    mountWarning?: string;
     createdAt: string;
   }
 

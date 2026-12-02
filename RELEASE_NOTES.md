@@ -1,3 +1,11 @@
+## TerraDrive 0.2.13 — verify real mount state and stop repeated macFUSE setup prompts
+
+- Fixed a false-ready condition: rclone logs “Mounting on” before its FUSE mount call succeeds. TerraDrive now verifies the target path in macOS/Linux mount tables (and the Windows drive path) before showing Mounted, then confirms it remains mounted.
+- At startup, TerraDrive reattaches only when both its saved rclone process and the OS mount are present. If its own saved helper is stale and the path is not mounted, it stops that helper before retrying, avoiding a duplicate FUSE start.
+- Improved macFUSE runtime discovery for standard `/usr/local/lib`, Homebrew, and macFUSE framework/bundle library locations, and passes the discovered library path to cgofuse.
+- macFUSE setup guidance/download now appears only when the driver/runtime is missing. A detected install no longer triggers repeated reinstall prompts; automatic mount failures are retained as a local account notice with redacted diagnostic details.
+- Automated tests cover escaped mount-table paths, live-mount gating, stable confirmation, and existing mount serialization. Physical Mac/macFUSE and live TeraBox verification still requires the affected device.
+
 ## TerraDrive 0.2.12 — remove unreliable website sign-in
 
 - Removed the optional embedded TeraBox website sign-in flow because it was unreliable for users.

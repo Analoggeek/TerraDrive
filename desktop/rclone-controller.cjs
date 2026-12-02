@@ -11,6 +11,49 @@ function safeRemoteName(id) {
   return `td${id.replaceAll('-', '').slice(0, 12)}`;
 }
 
+function decodeMountPath(value) {
+  return value.replace(/\\(040|011|012|134)/g, (_match, octal) => String.fromCharCode(parseInt(octal, 8)));
+}
+
+function parseMountedPaths(output, platform = process.platform) {
+  if (platform === 'darwin') {
+    return String(output).split(/\r?\n/).flatMap((line) => {
+      const marker = line.lastIndexOf(' on ');
+      const options = line.lastIndexOf(' (');
+      if (marker < 0 || options <= marker + 4) return [];
+      return [decodeMountPath(line.slice(marker + 4, options).trim())];
+    });
+  }
+  if (platform === 'linux') {
+    return String(output).split(/\r?\n/).flatMap((line) => {
+      const fields = line.trim().split(/\s+/);
+      return fields.length >= 5 ? [decodeMountPath(fields[4])] : [];
+    });
+  }
+  return [];
+}
+
+async function inspectMountedPath(mountPath, platform = process.platform) {
+  if (platform === 'darwin') {
+    try {
+      const { stdout } = await execFileAsync('/sbin/mount', [], { encoding: 'utf8', timeout: 5000 });
+      const expected = path.resolve(mountPath);
+      return parseMountedPaths(stdout, platform).some((candidate) => path.resolve(candidate) === expected);
+    } catch { return false; }
+  }
+  if (platform === 'linux') {
+    try {
+      const mountInfo = await fs.readFile('/proc/self/mountinfo', 'utf8');
+      const expected = path.resolve(mountPath);
+      return parseMountedPaths(mountInfo, platform).some((candidate) => path.resolve(candidate) === expected);
+    } catch { return false; }
+  }
+  if (platform === 'win32') {
+    return fsSync.existsSync(`${mountPath.replace(/[\\/]+$/, '')}\\`);
+  }
+  return false;
+}
+
 async function inspectRcloneProcess(pid, binaryPath, mountPath, platform = process.platform) {
   if (!Number.isSafeInteger(pid) || pid < 2) return false;
   try {
@@ -66,17 +109,19 @@ function parseQuota(text) {
 }
 
 class RcloneController {
-  constructor({ store, resourcesPath, appPath, platform = process.platform, arch = process.arch, processInspector = inspectRcloneProcess, terminateProcess = (pid) => process.kill(pid, 'SIGTERM'), spawnProcess = spawn }) {
+  constructor({ store, resourcesPath, appPath, platform = process.platform, arch = process.arch, processInspector = inspectRcloneProcess, mountPointInspector = inspectMountedPath, terminateProcess = (pid) => process.kill(pid, 'SIGTERM'), spawnProcess = spawn }) {
     this.store = store;
     this.resourcesPath = resourcesPath;
     this.appPath = appPath;
     this.platform = platform;
     this.arch = arch;
     this.processInspector = processInspector;
+    this.mountPointInspector = mountPointInspector;
     this.terminateProcess = terminateProcess;
     this.spawnProcess = spawnProcess;
     this.registryPath = path.join(appPath, 'mount-processes.v1.json');
     this.mounts = new Map();
+    this.mountWarnings = new Map();
     this.mountPromises = new Map();
     this.unmountPromises = new Map();
     this.mountQueue = Promise.resolve();
@@ -229,7 +274,11 @@ class RcloneController {
 
   async listAccounts() {
     const accounts = await this.store.list();
-    return accounts.map((account) => ({ ...account, mounted: this.isAccountMounted(account.id) }));
+    return accounts.map((account) => ({
+      ...account,
+      mounted: this.isAccountMounted(account.id),
+      ...(this.mountWarnings.has(account.id) ? { mountWarning: this.mountWarnings.get(account.id) } : {}),
+    }));
   }
 
   async refreshQuota(accountId) {
@@ -243,18 +292,27 @@ class RcloneController {
     if (this.platform !== 'darwin') return null;
     const candidates = [
       '/usr/local/lib/libfuse.2.dylib',
+      '/usr/local/lib/libfuse.dylib',
       '/usr/local/lib/libosxfuse.2.dylib',
       '/usr/local/lib/libfuse-t.dylib',
       '/opt/homebrew/lib/libfuse.2.dylib',
+      '/opt/homebrew/lib/libfuse.dylib',
       '/opt/homebrew/lib/libosxfuse.2.dylib',
       '/opt/homebrew/lib/libfuse-t.dylib',
       '/opt/homebrew/opt/macfuse/lib/libfuse.2.dylib',
+      '/Library/Frameworks/macFUSE.framework/Versions/Current/Libraries/libfuse.2.dylib',
+      '/Library/Frameworks/macFUSE.framework/Versions/A/Libraries/libfuse.2.dylib',
+      '/Library/Filesystems/macfuse.fs/Contents/Resources/lib/libfuse.2.dylib',
     ];
     return candidates.find((candidate) => fsSync.existsSync(candidate)) ?? null;
   }
 
   mountDriverStatus() {
-    if (this.platform === 'darwin') return fsSync.existsSync('/Library/Filesystems/macfuse.fs') && Boolean(this.macFuseLibraryPath());
+    if (this.platform === 'darwin') {
+      const filesystemBundle = ['/Library/Filesystems/macfuse.fs', '/Library/Filesystems/macFUSE.fs']
+        .some((candidate) => fsSync.existsSync(candidate));
+      return filesystemBundle && Boolean(this.macFuseLibraryPath());
+    }
     if (this.platform === 'win32') return fsSync.existsSync('C:\\Program Files (x86)\\WinFsp\\bin\\winfsp-x64.dll') || fsSync.existsSync('C:\\Program Files\\WinFsp\\bin\\winfsp-x64.dll');
     try { fsSync.accessSync('/dev/fuse', fsSync.constants.R_OK | fsSync.constants.W_OK); return true; } catch { return false; }
   }
@@ -289,7 +347,13 @@ class RcloneController {
     if (pending) return pending;
     const task = this.mountQueue.catch(() => undefined).then(() => this.startMountAccount(accountId));
     this.mountQueue = task.then(() => undefined, () => undefined);
-    const tracked = task.finally(() => {
+    const tracked = task.then((result) => {
+      this.mountWarnings.delete(accountId);
+      return result;
+    }, (error) => {
+      this.mountWarnings.set(accountId, error instanceof Error ? error.message : 'The drive could not be mounted.');
+      throw error;
+    }).finally(() => {
       if (this.mountPromises.get(accountId) === tracked) this.mountPromises.delete(accountId);
     });
     this.mountPromises.set(accountId, tracked);
@@ -303,6 +367,9 @@ class RcloneController {
     }
     let account = await this.store.get(accountId);
     if (!this.mountDriverStatus()) throw new Error(this.mountPrerequisiteMessage());
+    if (await this.mountPointInspector(account.mountPath, this.platform)) {
+      throw new Error('A filesystem is already mounted at this location. Unmount or eject it in Finder before retrying TerraDrive.');
+    }
     const sessionCookie = await this.store.getSession(accountId);
     const binaryPath = this.getBinaryPath();
     account = await this.prepareMountPath(account);
@@ -351,7 +418,8 @@ class RcloneController {
       let settled = false;
       let pollTimer;
       let stabilityTimer;
-      const deadline = Date.now() + 15000;
+      let checking = false;
+      const deadline = Date.now() + 30000;
       const clearTimers = () => { clearTimeout(pollTimer); clearTimeout(stabilityTimer); };
       const finishReady = () => {
         if (settled) return;
@@ -367,27 +435,44 @@ class RcloneController {
         reject(new Error(this.mountPrerequisiteMessage(output)));
       };
       const checkLog = async () => {
-        if (settled) return;
-        const output = await this.readMountLog(logPath);
-        if (child.exitCode !== null) { fail(output); return; }
-        if (/mounting on/i.test(output)) {
-          if (!stabilityTimer) {
-            stabilityTimer = setTimeout(async () => {
-              const finalOutput = await this.readMountLog(logPath);
-              if (child.exitCode !== null) fail(finalOutput);
-              else finishReady();
-            }, 1200);
+        if (settled || checking) return;
+        checking = true;
+        try {
+          const output = await this.readMountLog(logPath);
+          if (child.exitCode !== null) { fail(output); return; }
+          if (/fatal error:|failed to mount FUSE fs|mount failed:/i.test(output)) { fail(output); return; }
+          if (/mounting on/i.test(output)) {
+            const actuallyMounted = await this.mountPointInspector(account.mountPath, this.platform).catch(() => false);
+            if (actuallyMounted && !stabilityTimer) {
+              stabilityTimer = setTimeout(async () => {
+                stabilityTimer = null;
+                const finalOutput = await this.readMountLog(logPath);
+                const stillMounted = await this.mountPointInspector(account.mountPath, this.platform).catch(() => false);
+                if (child.exitCode !== null) fail(finalOutput);
+                else if (stillMounted) finishReady();
+                else void checkLog();
+              }, 900);
+            } else if (!actuallyMounted && stabilityTimer) {
+              clearTimeout(stabilityTimer);
+              stabilityTimer = null;
+            }
           }
+          if (Date.now() >= deadline) { fail(output); return; }
+        } finally {
+          checking = false;
+          if (!settled) pollTimer = setTimeout(checkLog, 500);
         }
-        if (Date.now() >= deadline) { fail(output); return; }
-        pollTimer = setTimeout(checkLog, 120);
       };
       child.once('error', async () => fail(await this.readMountLog(logPath)));
       child.once('exit', async () => {
-        if (this.mounts.get(accountId) === entry) this.mounts.delete(accountId);
+        const output = await this.readMountLog(logPath);
+        if (this.mounts.get(accountId) === entry) {
+          this.mounts.delete(accountId);
+          if (entry.ready) this.mountWarnings.set(accountId, this.mountPrerequisiteMessage(output));
+        }
         await this.forgetMountProcess(accountId, child.pid).catch(() => undefined);
         await this.cleanTemporaryConfig(config.directory);
-        fail(await this.readMountLog(logPath));
+        fail(output);
       });
       void checkLog();
     });
@@ -427,6 +512,9 @@ class RcloneController {
     }
     if (/unknown command.{0,40}mount|mount.{0,40}unknown command/i.test(text)) {
       return `This rclone helper was built without the operating system mount command. Install the latest TerraDrive build and try again.${detailSuffix}`;
+    }
+    if (this.platform === 'darwin' && /mounting on/i.test(text) && !/fatal error:|failed to mount|operation not permitted|permission denied/i.test(text)) {
+      return `rclone began mount initialization, but macOS did not register a live filesystem at the mount path. macFUSE was detected, so reinstall is not the next step; check macOS approval, any stale mount at that path, and the actual mount error details.${detailSuffix}`;
     }
     if (this.platform === 'darwin' && /cgofuse:\s*cannot find FUSE/i.test(text)) {
       return `TerraDrive could not load macFUSE's user-space libfuse library. The macFUSE system extension may be present, but its runtime library is missing, incompatible, or not loadable. Reinstall the latest official macFUSE package, finish any macOS approval prompt, restart if requested, then restart TerraDrive and retry.${detailSuffix}`;
@@ -499,6 +587,7 @@ class RcloneController {
   async removeAccount(accountId) {
     await this.unmountAccount(accountId);
     const account = await this.store.get(accountId);
+    this.mountWarnings.delete(accountId);
     await this.store.remove(accountId);
     if (account.mountPath && this.platform !== 'win32') {
       // Keep the user's mount directory; rclone owns only its contents view.
@@ -513,9 +602,18 @@ class RcloneController {
     for (const account of accounts) {
       const saved = registry.find((record) => record.accountId === account.id && record.mountPath === account.mountPath);
       if (!saved || !binaryPath) continue;
-      if (await this.processInspector(saved.pid, binaryPath, account.mountPath, this.platform)) {
+      const processIsOurs = await this.processInspector(saved.pid, binaryPath, account.mountPath, this.platform);
+      const mountIsLive = processIsOurs && await this.mountPointInspector(account.mountPath, this.platform);
+      if (mountIsLive) {
         this.mounts.set(account.id, { child: null, pid: saved.pid, ready: true, persistent: true, directory: null, mountPath: account.mountPath });
       } else {
+        if (processIsOurs) {
+          try { this.terminateProcess(saved.pid); } catch { /* Process may have exited already. */ }
+          const deadline = Date.now() + 5000;
+          while (Date.now() < deadline && await this.processInspector(saved.pid, binaryPath, account.mountPath, this.platform)) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+        }
         await this.forgetMountProcess(account.id, saved.pid).catch(() => undefined);
       }
     }
@@ -526,4 +624,4 @@ class RcloneController {
   }
 }
 
-module.exports = { RcloneController, normalizeSession, parseQuota };
+module.exports = { RcloneController, normalizeSession, parseQuota, parseMountedPaths, inspectMountedPath };
