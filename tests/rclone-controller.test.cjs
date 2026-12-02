@@ -649,19 +649,14 @@ test('adds verified web-session accounts without inventing an email and rejects 
 
 test('detects WinFsp through registry/custom install path when default Program Files paths are absent', () => {
   const fsSync = require('node:fs');
-  const { execFileSync } = require('node:child_process');
+  const childProcess = require('node:child_process');
   const originalExists = fsSync.existsSync;
-  const originalExecFileSync = execFileSync;
+  const originalMethod = childProcess.execFileSync;
   const { RcloneController } = require('../desktop/rclone-controller.cjs');
   const controller = new RcloneController({ store: {}, resourcesPath: '', appPath: '', platform: 'win32' });
-
-  // A WinFsp install outside the two default directories is represented by
-  // the registry query result. No actual Windows registry is changed.
-  const childProcess = require('node:child_process');
-  const originalMethod = childProcess.execFileSync;
   try {
-    fsSync.existsSync = (candidate) => candidate === 'D:\\\\Apps\\\\WinFsp\\\\bin\\\\winfsp-x64.dll';
-    childProcess.execFileSync = () => '    InstallDir    REG_SZ    D:\\\\Apps\\\\WinFsp\\\\n';
+    fsSync.existsSync = (candidate) => candidate === 'D:\\Apps\\WinFsp\\bin\\winfsp-x64.dll';
+    childProcess.execFileSync = () => '    InstallDir    REG_SZ    D:\\Apps\\WinFsp\\n';
     assert.equal(controller.mountDriverStatus(), true);
   } finally {
     fsSync.existsSync = originalExists;
