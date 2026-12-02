@@ -482,3 +482,17 @@ h1 span { color: #a8baad; font-weight: 400; }
   .cloud-link-actions { align-items: stretch; flex-direction: column; }
 }
 .cloud-desktop-only { color: #718077; font-size: 8px; }
+
+
+/* TerraDrive identity refresh: crisp mark, calmer surfaces and accessible controls. */
+.brand-image { display:block; width:34px; height:34px; flex:0 0 34px; object-fit:contain; filter: drop-shadow(0 4px 12px #80d76b24); }
+.mobile-brand .brand-image { width:30px; height:30px; flex-basis:30px; }
+.about-mark .brand-image { width:52px; height:52px; margin:0 auto; }
+.brand { gap:10px; }
+.nav-item,.button-primary,.button-dark,.panel,.search-box,.files-page-actions select { transition: background-color .18s ease,border-color .18s ease,box-shadow .18s ease,transform .18s ease; }
+.panel { box-shadow: 0 8px 28px #00000012; }
+.panel:hover { border-color:#35463a; }
+.button-primary:active,.button-dark:active { transform: translateY(1px); }
+.file-row:focus-within { background:#1d2a21; }
+button:focus-visible,input:focus-visible,select:focus-visible { outline:2px solid var(--green); outline-offset:3px; }
+@media (prefers-reduced-motion: reduce) { *,*::before,*::after { scroll-behavior:auto !important; transition-duration:.01ms !important; animation-duration:.01ms !important; } }
