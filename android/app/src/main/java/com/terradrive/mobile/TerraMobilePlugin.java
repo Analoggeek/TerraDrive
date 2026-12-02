@@ -364,6 +364,30 @@ public final class TerraMobilePlugin extends Plugin {
         } catch (Exception exception) { call.reject("Could not cancel this transfer."); }
     }
 
+    @PluginMethod public void retryTransfer(PluginCall call) {
+        String id = call.getString("transferId", "");
+        new Thread(() -> {
+            try {
+                WorkInfo previous = WorkManager.getInstance(getContext()).getWorkInfoById(UUID.fromString(id)).get(10, TimeUnit.SECONDS);
+                if (previous == null || previous.getState() != WorkInfo.State.FAILED) {
+                    call.reject("Only a failed transfer can be retried.");
+                    return;
+                }
+                Data input = previous.getInputData();
+                OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(TerraTransferWorker.class)
+                        .setInputData(input)
+                        .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                        .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                        .addTag(TerraTransferWorker.TAG)
+                        .build();
+                WorkManager.getInstance(getContext()).enqueueUniqueWork("terradrive-transfer-" + request.getId(), ExistingWorkPolicy.KEEP, request);
+                JSObject response = new JSObject();
+                response.put("transferId", request.getId().toString());
+                call.resolve(response);
+            } catch (Exception exception) { call.reject("Could not retry this transfer. The selected file may need to be chosen again."); }
+        }, "terradrive-transfer-retry").start();
+    }
+
     private String displayName(Uri uri) throws IOException {
         try (Cursor cursor = getContext().getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (cursor != null && cursor.moveToFirst()) {
