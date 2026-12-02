@@ -33,6 +33,7 @@ export interface AndroidTransfer {
   direction: 'upload' | 'download';
   accountId: string;
   cloudPath?: string;
+  name?: string;
   completed: number;
   total: number;
   current?: string;
