@@ -57,44 +57,18 @@ async function inspectMountTablePath(mountPath) {
   } catch { return false; }
 }
 
-function parseMountedPaths(output, platform = process.platform) {
-  if (platform === 'darwin') {
-    return parseMountRecords(output).map((record) => record.mountPath);
-  }
-  if (platform === 'linux') {
-    return String(output).split(/\r?\n/).flatMap((line) => {
-      const fields = line.trim().split(/\s+/);
-      return fields.length >= 5 ? [decodeMountPath(fields[4])] : [];
-    });
-  }
-  return [];
+function parseMountedPaths(output) {
+  return parseMountRecords(output).map((record) => record.mountPath);
 }
 
-async function inspectMountedPath(mountPath, platform = process.platform) {
-  if (platform === 'darwin') return inspectMountTablePath(mountPath);
-  if (platform === 'linux') {
-    try {
-      const mountInfo = await fs.readFile('/proc/self/mountinfo', 'utf8');
-      const expected = path.resolve(mountPath);
-      return parseMountedPaths(mountInfo, platform).some((candidate) => path.resolve(candidate) === expected);
-    } catch { return false; }
-  }
-  if (platform === 'win32') {
-    return fsSync.existsSync(`${mountPath.replace(/[\\/]+$/, '')}\\`);
-  }
-  return false;
+async function inspectMountedPath(mountPath) {
+  return inspectMountTablePath(mountPath);
 }
 
-async function inspectRcloneProcess(pid, binaryPath, mountPath, platform = process.platform) {
+async function inspectRcloneProcess(pid, binaryPath, mountPath) {
   if (!Number.isSafeInteger(pid) || pid < 2) return false;
   try {
-    let command;
-    if (platform === 'win32') {
-      const script = `$p=Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}'; if ($p) { $p.CommandLine }`;
-      ({ stdout: command } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', timeout: 5000 }));
-    } else {
-      ({ stdout: command } = await execFileAsync('ps', ['-ww', '-p', String(pid), '-o', 'command='], { encoding: 'utf8', timeout: 5000 }));
-    }
+    const { stdout: command } = await execFileAsync('ps', ['-ww', '-p', String(pid), '-o', 'command='], { encoding: 'utf8', timeout: 5000 });
     const normalized = command.toLowerCase();
     return normalized.includes(path.basename(binaryPath).toLowerCase())
       && normalized.includes(String(mountPath).toLowerCase())
@@ -140,11 +114,10 @@ function parseQuota(text) {
 }
 
 class RcloneController {
-  constructor({ store, resourcesPath, appPath, platform = process.platform, arch = process.arch, processInspector = inspectRcloneProcess, mountPointInspector = inspectMountedPath, macFuseMountInspector = inspectMacFuseMount, forceUnmountMountPoint = (mountPath) => execFileAsync('/sbin/umount', ['-f', mountPath], { encoding: 'utf8', timeout: 8000 }), terminateProcess = (pid) => process.kill(pid, 'SIGTERM'), spawnProcess = spawn, retryDelay = delay, mountStableMs = 900, autoReconnect = true, mountBasePath = '' }) {
+  constructor({ store, resourcesPath, appPath, arch = process.arch, processInspector = inspectRcloneProcess, mountPointInspector = inspectMountedPath, macFuseMountInspector = inspectMacFuseMount, forceUnmountMountPoint = (mountPath) => execFileAsync('/sbin/umount', ['-f', mountPath], { encoding: 'utf8', timeout: 8000 }), terminateProcess = (pid) => process.kill(pid, 'SIGTERM'), spawnProcess = spawn, retryDelay = delay, mountStableMs = 900, autoReconnect = true, mountBasePath = '' }) {
     this.store = store;
     this.resourcesPath = resourcesPath;
     this.appPath = appPath;
-    this.platform = platform;
     this.arch = arch;
     this.processInspector = processInspector;
     this.mountPointInspector = mountPointInspector;
@@ -190,9 +163,7 @@ class RcloneController {
     await fs.mkdir(path.dirname(this.registryPath), { recursive: true });
     const tempPath = `${this.registryPath}.${process.pid}.${randomUUID()}.tmp`;
     await fs.writeFile(tempPath, JSON.stringify({ version: 1, records }), { mode: 0o600 });
-    if (this.platform !== 'win32') await fs.chmod(tempPath, 0o600);
-    await fs.rename(tempPath, this.registryPath);
-    if (this.platform !== 'win32') await fs.chmod(this.registryPath, 0o600);
+      await fs.rename(tempPath, this.registryPath);
   }
 
   async saveMountProcess(accountId, pid, mountPath) {
@@ -208,27 +179,17 @@ class RcloneController {
   }
 
   getBinaryPath() {
-    const goPlatform = this.platform === 'win32' ? 'windows' : this.platform;
     const goArch = this.arch === 'x64' ? 'x64' : this.arch;
-    const filename = this.platform === 'win32' ? 'rclone.exe' : 'rclone';
-    const packaged = path.join(this.resourcesPath, 'rclone', `${goPlatform}-${goArch}`, filename);
-    const development = path.join(__dirname, '..', 'native', 'bin', `${goPlatform}-${goArch}`, filename);
+    const packaged = path.join(this.resourcesPath, 'rclone', `darwin-${goArch}`, 'rclone');
+    const development = path.join(__dirname, '..', 'native', 'bin', `darwin-${goArch}`, 'rclone');
     const binaryPath = fsSync.existsSync(packaged) ? packaged : development;
     if (!fsSync.existsSync(binaryPath)) {
-      throw new Error('The TeraBox drive helper is missing. Rebuild the native helper for this platform.');
+      throw new Error('The TeraBox drive helper is missing. Rebuild the native helper for macOS.');
     }
     return binaryPath;
   }
 
-  defaultMountPath(email, id, accounts) {
-    if (this.platform === 'win32') {
-      const used = new Set(accounts.map((account) => account.mountPath.toUpperCase()));
-      for (const letter of 'ZYXWVUTSRQPONMLKJIHGFED') {
-        const drive = `${letter}:`;
-        if (!used.has(drive) && !fsSync.existsSync(`${drive}\\`)) return drive;
-      }
-      throw new Error('No free drive letters remain (T: to Z:). Unmount a drive or free a letter in Windows.');
-    }
+  defaultMountPath(email, id) {
     const slug = (email || 'account').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 36) || 'account';
     const basePath = this.mountBasePath ? path.resolve(this.mountBasePath) : path.join(os.homedir(), 'TerraDrive');
     return path.join(basePath, `${slug}-${id.slice(0, 12)}`);
@@ -240,7 +201,6 @@ class RcloneController {
     const remote = safeRemoteName(accountId);
     const contents = `[${remote}]\ntype = terabox\ncookie = ${sessionCookie}\ndomain = https://www.terabox.com\n`;
     await fs.writeFile(configPath, contents, { mode: 0o600, flag: 'wx' });
-    if (this.platform !== 'win32') await fs.chmod(configPath, 0o600);
     return { directory, configPath, remote };
   }
 
@@ -250,7 +210,7 @@ class RcloneController {
 
   run(binaryPath, args, timeoutMs = 45000) {
     return new Promise((resolve, reject) => {
-      const child = spawn(binaryPath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(binaryPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
       let stdout = '';
       let stderr = '';
       const timer = setTimeout(() => {
@@ -302,7 +262,7 @@ class RcloneController {
     const id = accountId || randomUUID();
     if (accounts.some((account) => account.id === id)) throw new Error('This account is already connected.');
     const quota = await this.verifySession(id, token);
-    const mountPath = this.defaultMountPath(email, id, accounts);
+    const mountPath = this.defaultMountPath(email, id);
     const account = await this.store.add({ id, email, displayName, mountPath, quota, sessionCookie: token, authenticationType });
     let mounted = false;
     let warning = null;
@@ -368,7 +328,6 @@ class RcloneController {
   }
 
   macFuseLibraryPath() {
-    if (this.platform !== 'darwin') return null;
     const candidates = [
       '/usr/local/lib/libfuse.2.dylib',
       '/usr/local/lib/libfuse.dylib',
@@ -387,17 +346,12 @@ class RcloneController {
   }
 
   mountDriverStatus() {
-    if (this.platform === 'darwin') {
-      const filesystemBundle = ['/Library/Filesystems/macfuse.fs', '/Library/Filesystems/macFUSE.fs']
-        .some((candidate) => fsSync.existsSync(candidate));
-      return filesystemBundle && Boolean(this.macFuseLibraryPath());
-    }
-    if (this.platform === 'win32') return fsSync.existsSync('C:\\Program Files (x86)\\WinFsp\\bin\\winfsp-x64.dll') || fsSync.existsSync('C:\\Program Files\\WinFsp\\bin\\winfsp-x64.dll');
-    try { fsSync.accessSync('/dev/fuse', fsSync.constants.R_OK | fsSync.constants.W_OK); return true; } catch { return false; }
+    const filesystemBundle = ['/Library/Filesystems/macfuse.fs', '/Library/Filesystems/macFUSE.fs']
+      .some((candidate) => fsSync.existsSync(candidate));
+    return filesystemBundle && Boolean(this.macFuseLibraryPath());
   }
 
   async prepareMountPath(account) {
-    if (this.platform === 'win32') return account;
     const currentPath = path.resolve(account.mountPath);
     await fs.mkdir(currentPath, { recursive: true });
     if ((await fs.readdir(currentPath)).length === 0) return account;
@@ -424,20 +378,19 @@ class RcloneController {
     const records = await this.readProcessRegistry();
     for (const record of records) {
       if (path.resolve(record.mountPath) !== expected) continue;
-      if (await this.processInspector(record.pid, binaryPath, mountPath, this.platform)) return true;
+      if (await this.processInspector(record.pid, binaryPath, mountPath)) return true;
     }
     return false;
   }
 
   async releaseMacFuseMount(mountPath, { allowTrackedProcess = false } = {}) {
-    if (this.platform !== 'darwin') return false;
     const record = await this.macFuseMountInspector(mountPath).catch(() => null);
     if (!record) return false;
     if (!allowTrackedProcess && await this.hasTrackedMountProcess(mountPath)) return false;
     await this.forceUnmountMountPoint(mountPath).catch(() => undefined);
     for (let check = 0; check < 50; check += 1) {
       const [stillMounted, stillMacFuse] = await Promise.all([
-        this.mountPointInspector(mountPath, this.platform).catch(() => false),
+        this.mountPointInspector(mountPath).catch(() => false),
         this.macFuseMountInspector(mountPath).catch(() => null),
       ]);
       if (!stillMounted && !stillMacFuse) return true;
@@ -484,7 +437,7 @@ class RcloneController {
           await this.retryDelay(1200);
           continue;
         }
-        if (this.platform === 'darwin' && isMacFuseDeviceBusy(message) && busyRetries < 2) {
+        if (isMacFuseDeviceBusy(message) && busyRetries < 2) {
           busyRetries += 1;
           const account = await this.store.get(accountId).catch(() => null);
           if (account?.mountPath) await this.releaseMacFuseMount(account.mountPath);
@@ -524,9 +477,8 @@ class RcloneController {
     }
     let account = await this.store.get(accountId);
     if (!this.mountDriverStatus()) throw new Error(this.mountPrerequisiteMessage());
-    if (await this.mountPointInspector(account.mountPath, this.platform)) {
-      const recoveredStaleMacFuse = this.platform === 'darwin'
-        && await this.releaseMacFuseMount(account.mountPath);
+    if (await this.mountPointInspector(account.mountPath)) {
+      const recoveredStaleMacFuse = await this.releaseMacFuseMount(account.mountPath);
       if (!recoveredStaleMacFuse) {
         throw new Error('A filesystem is already mounted at this location. Unmount or eject it in Finder before retrying TerraDrive.');
       }
@@ -536,38 +488,33 @@ class RcloneController {
     account = await this.prepareMountPath(account);
     const config = await this.writeTemporaryConfig(accountId, sessionCookie);
     try {
-      if (this.platform !== 'win32') {
-        await fs.mkdir(account.mountPath, { recursive: true });
-        if ((await fs.readdir(account.mountPath)).length > 0) {
-          throw new Error('Mount folder is not empty. Move local files out of it before mounting.');
-        }
+      await fs.mkdir(account.mountPath, { recursive: true });
+      if ((await fs.readdir(account.mountPath)).length > 0) {
+        throw new Error('Mount folder is not empty. Move local files out of it before mounting.');
       }
       const cacheDir = path.join(this.appPath, 'cache', accountId);
       await fs.mkdir(cacheDir, { recursive: true });
     const args = [
       '--config', config.configPath,
-      'mount', `${config.remote}:`, account.mountPath,
+      'mount',
       '--vfs-cache-mode', 'writes',
       '--vfs-cache-max-size', '20G',
       '--vfs-cache-max-age', '24h',
       '--cache-dir', cacheDir,
       '--log-level', 'INFO',
     ];
-    if (this.platform === 'win32') args.push('--links');
-    if (this.platform === 'win32' || this.platform === 'darwin') args.push('--volname', `TerraDrive - ${account.displayName || account.email}`);
+    args.push('--volname', `TerraDrive - ${account.displayName || account.email}`);
+    args.push(`${config.remote}:`, account.mountPath);
 
     const logPath = path.join(this.appPath, 'logs', `mount-${accountId}.log`);
     await fs.mkdir(path.dirname(logPath), { recursive: true, mode: 0o700 });
-    if (this.platform !== 'win32') await fs.chmod(path.dirname(logPath), 0o700);
     let logDescriptor;
     let child;
     try {
       logDescriptor = fsSync.openSync(logPath, 'w', 0o600);
-      if (this.platform !== 'win32') fsSync.chmodSync(logPath, 0o600);
-      const env = this.platform === 'darwin' && this.macFuseLibraryPath()
-        ? { ...process.env, CGOFUSE_LIBFUSE_PATH: this.macFuseLibraryPath() }
-        : process.env;
-      child = this.spawnProcess(binaryPath, args, { detached: true, windowsHide: true, stdio: ['ignore', 'ignore', logDescriptor], env });
+      const fuseLibraryPath = this.macFuseLibraryPath();
+      const env = fuseLibraryPath ? { ...process.env, CGOFUSE_LIBFUSE_PATH: fuseLibraryPath } : process.env;
+      child = this.spawnProcess(binaryPath, args, { detached: true, stdio: ['ignore', 'ignore', logDescriptor], env });
     } finally {
       if (logDescriptor !== undefined) fsSync.closeSync(logDescriptor);
     }
@@ -605,12 +552,12 @@ class RcloneController {
           if (child.exitCode !== null) { fail(output); return; }
           if (/fatal error:|failed to mount FUSE fs|mount failed:/i.test(output)) { fail(output); return; }
           if (/mounting on/i.test(output)) {
-            const actuallyMounted = await this.mountPointInspector(account.mountPath, this.platform).catch(() => false);
+            const actuallyMounted = await this.mountPointInspector(account.mountPath).catch(() => false);
             if (actuallyMounted && !stabilityTimer) {
               stabilityTimer = setTimeout(async () => {
                 stabilityTimer = null;
                 const finalOutput = await this.readMountLog(logPath);
-                const stillMounted = await this.mountPointInspector(account.mountPath, this.platform).catch(() => false);
+                const stillMounted = await this.mountPointInspector(account.mountPath).catch(() => false);
                 if (child.exitCode !== null) fail(finalOutput);
                 else if (stillMounted) finishReady();
                 else void checkLog();
@@ -635,7 +582,7 @@ class RcloneController {
           if (entry.ready) {
             if (entry.readyAt && Date.now() - entry.readyAt >= 120000) this.mountRecoveryAttempts.delete(accountId);
             this.mountWarnings.set(accountId, this.mountPrerequisiteMessage(output));
-            recoverUnexpectedExit = isTransientNetworkFailure(output) || this.platform === 'win32';
+            recoverUnexpectedExit = isTransientNetworkFailure(output);
           }
         }
         await this.forgetMountProcess(accountId, child.pid).catch(() => undefined);
@@ -669,15 +616,12 @@ class RcloneController {
       .slice(-280);
     const detailSuffix = detail ? ` Details: ${detail}` : '';
     if (/size of upload file more than allowed free plan limit\s*\(4gb\)/i.test(text)) {
-      return `TeraBox free accounts reject a single file larger than 4GB. This is an upload-plan limit, not a WinFsp/macFUSE mount failure; the drive can remain mounted, but this file will not upload unless you split it into smaller files or use a plan that allows larger uploads.${detailSuffix}`;
-    }
-    if (this.platform === 'win32' && /symlinks not supported without the --links flag/i.test(text)) {
-      return `The TeraBox drive contains symbolic-link entries, but this Windows mount was started without rclone’s --links compatibility option. Update TerraDrive and retry the mount.${detailSuffix}`;
+      return `TeraBox free accounts reject a single file larger than 4GB. This is an upload-plan limit, not a macFUSE mount failure; the drive can remain mounted, but this file will not upload unless you split it into smaller files or use a plan that allows larger uploads.${detailSuffix}`;
     }
     if (isTransientNetworkFailure(text)) {
       return `TeraBox temporarily closed the network connection during drive startup. TerraDrive retries this kind of failure automatically; if it continues, check the internet connection or retry when TeraBox is reachable.${detailSuffix}`;
     }
-    if (!text && this.platform === 'darwin') {
+    if (!text) {
       if (!fsSync.existsSync('/Library/Filesystems/macfuse.fs')) {
         return 'macFUSE is not installed. Install it from the official macFUSE site and approve its system software in macOS when prompted.';
       }
@@ -691,29 +635,25 @@ class RcloneController {
     if (/unknown command.{0,40}mount|mount.{0,40}unknown command/i.test(text)) {
       return `This rclone helper was built without the operating system mount command. Install the latest TerraDrive build and try again.${detailSuffix}`;
     }
-    if (this.platform === 'darwin' && /mounting on/i.test(text) && !/fatal error:|failed to mount|operation not permitted|permission denied/i.test(text)) {
+    if (/mounting on/i.test(text) && !/fatal error:|failed to mount|operation not permitted|permission denied/i.test(text)) {
       return `rclone began mount initialization, but macOS did not register a live filesystem at the mount path. macFUSE was detected, so reinstall is not the next step; check macOS approval, any stale mount at that path, and the actual mount error details.${detailSuffix}`;
     }
-    if (this.platform === 'darwin' && /cgofuse:\s*cannot find FUSE/i.test(text)) {
+    if (/cgofuse:\s*cannot find FUSE/i.test(text)) {
       return `TerraDrive could not load macFUSE's user-space libfuse library. The macFUSE system extension may be present, but its runtime library is missing, incompatible, or not loadable. Reinstall the latest official macFUSE package, finish any macOS approval prompt, restart if requested, then restart TerraDrive and retry.${detailSuffix}`;
     }
-    if (this.platform === 'darwin' && isMacFuseDeviceBusy(text)) {
+    if (isMacFuseDeviceBusy(text)) {
       return `macFUSE temporarily reported its device as busy. TerraDrive now checks for and detaches an orphaned TerraDrive mount at this exact path, then retries the mount automatically. If all retries fail, use Eject in Finder once and retry; reinstalling macFUSE is not needed.${detailSuffix}`;
     }
     if (/device or resource busy|already mounted|mountpoint.{0,40}(not empty|busy)|mount path.{0,30}(busy|not empty)/i.test(text)) {
       return `The mount location is already in use. Unmount the old drive or choose an empty mount folder, then retry.${detailSuffix}`;
     }
     if (/macfuse|osxfuse|fuse|extension|kernel|operation not permitted|permission denied|mount helper.*not available/i.test(text)) {
-      if (this.platform === 'darwin') return `macFUSE could not complete the mount. Check the macOS Privacy & Security approval, restart if prompted, and retry.${detailSuffix}`;
-      if (this.platform === 'win32') return `WinFsp could not complete the mount. Install/repair WinFsp, restart TerraDrive, and retry.${detailSuffix}`;
-      return `FUSE 3 could not complete the mount. Check fuse3 and /dev/fuse permissions.${detailSuffix}`;
+      return `macFUSE could not complete the mount. Check the macOS Privacy & Security approval, restart if prompted, and retry.${detailSuffix}`;
     }
     if (/unknown option|invalid argument|unsupported/i.test(text)) {
       return `The installed filesystem driver rejected a mount option. Update the system driver and TerraDrive, then retry.${detailSuffix}`;
     }
-    if (this.platform === 'darwin') return `The macOS mount helper exited before a stable mount was confirmed. Check macFUSE approval, mount-folder permissions, and the current TeraBox session.${detailSuffix}`;
-    if (this.platform === 'win32') return `The Windows mount helper exited before a stable mount was confirmed. Check WinFsp, available drive letters, and the current TeraBox session.${detailSuffix}`;
-    return `The Linux mount helper exited before a stable mount was confirmed. Check FUSE 3, /dev/fuse permissions, and the current TeraBox session.${detailSuffix}`;
+    return `The macOS mount helper exited before a stable mount was confirmed. Check macFUSE approval, mount-folder permissions, and the current TeraBox session.${detailSuffix}`;
   }
 
   unmountAccount(accountId) {
@@ -737,12 +677,11 @@ class RcloneController {
     const entry = this.mounts.get(accountId);
     if (!entry) {
       await this.forgetMountProcess(accountId).catch(() => undefined);
-      if (this.platform === 'darwin') {
-        const account = await this.store.get(accountId).catch(() => null);
-        if (account?.mountPath && await this.mountPointInspector(account.mountPath, this.platform)) {
-          const released = await this.releaseMacFuseMount(account.mountPath);
-          if (!released) throw new Error('macFUSE still has this drive mounted. TerraDrive could not release its stale mount; please try Eject in Finder, then retry.');
-        }
+      const account = await this.store.get(accountId).catch(() => null);
+      const staleMacFuseMount = account?.mountPath ? await this.macFuseMountInspector(account.mountPath).catch(() => null) : null;
+      if (staleMacFuseMount && await this.mountPointInspector(account.mountPath)) {
+        const released = await this.releaseMacFuseMount(account.mountPath);
+        if (!released) throw new Error('macFUSE still has this drive mounted. TerraDrive could not release its stale mount; please try Eject in Finder, then retry.');
       }
       return { mounted: false };
     }
@@ -759,17 +698,18 @@ class RcloneController {
         entry.child.once('exit', finish);
         try { entry.child.kill('SIGTERM'); } catch { finish(); }
       });
-    } else if (pid && await this.processInspector(pid, this.getBinaryPath(), entry.mountPath, this.platform)) {
+    } else if (pid && await this.processInspector(pid, this.getBinaryPath(), entry.mountPath)) {
       try { this.terminateProcess(pid); } catch { /* Process may have exited between inspection and signal. */ }
       const deadline = Date.now() + 6000;
-      while (Date.now() < deadline && await this.processInspector(pid, this.getBinaryPath(), entry.mountPath, this.platform)) {
+      while (Date.now() < deadline && await this.processInspector(pid, this.getBinaryPath(), entry.mountPath)) {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
     }
     await this.forgetMountProcess(accountId, pid).catch(() => undefined);
     if (entry.directory) await this.cleanTemporaryConfig(entry.directory);
-    if (this.platform === 'darwin' && entry.mountPath
-      && await this.mountPointInspector(entry.mountPath, this.platform)
+    const lingeringMacFuseMount = entry.mountPath ? await this.macFuseMountInspector(entry.mountPath).catch(() => null) : null;
+    if (lingeringMacFuseMount
+      && await this.mountPointInspector(entry.mountPath)
       && !await this.releaseMacFuseMount(entry.mountPath, { allowTrackedProcess: true })) {
       throw new Error('macFUSE did not release this drive after unmount. TerraDrive tried to detach the stale mount; eject it in Finder before mounting again.');
     }
@@ -778,12 +718,8 @@ class RcloneController {
 
   async removeAccount(accountId) {
     await this.unmountAccount(accountId);
-    const account = await this.store.get(accountId);
     this.mountWarnings.delete(accountId);
     await this.store.remove(accountId);
-    if (account.mountPath && this.platform !== 'win32') {
-      // Keep the user's mount directory; rclone owns only its contents view.
-    }
   }
 
   async restoreSavedMounts({ mountMissing = true } = {}) {
@@ -794,15 +730,15 @@ class RcloneController {
     for (const account of accounts) {
       const saved = registry.find((record) => record.accountId === account.id && record.mountPath === account.mountPath);
       if (!saved || !binaryPath) continue;
-      const processIsOurs = await this.processInspector(saved.pid, binaryPath, account.mountPath, this.platform);
-      const mountIsLive = processIsOurs && await this.mountPointInspector(account.mountPath, this.platform);
+      const processIsOurs = await this.processInspector(saved.pid, binaryPath, account.mountPath);
+      const mountIsLive = processIsOurs && await this.mountPointInspector(account.mountPath);
       if (mountIsLive) {
         this.mounts.set(account.id, { child: null, pid: saved.pid, ready: true, persistent: true, directory: null, mountPath: account.mountPath });
       } else {
         if (processIsOurs) {
           try { this.terminateProcess(saved.pid); } catch { /* Process may have exited already. */ }
           const deadline = Date.now() + 5000;
-          while (Date.now() < deadline && await this.processInspector(saved.pid, binaryPath, account.mountPath, this.platform)) {
+          while (Date.now() < deadline && await this.processInspector(saved.pid, binaryPath, account.mountPath)) {
             await new Promise((resolve) => setTimeout(resolve, 100));
           }
         }

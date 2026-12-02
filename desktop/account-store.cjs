@@ -43,7 +43,7 @@ class AccountStore {
     const tempPath = `${this.filePath}.${process.pid}.tmp`;
     await fs.writeFile(tempPath, JSON.stringify({ version: 1, accounts }), { mode: 0o600 });
     await fs.rename(tempPath, this.filePath);
-    if (process.platform !== 'win32') await fs.chmod(this.filePath, 0o600);
+    await fs.chmod(this.filePath, 0o600);
   }
 
   async list() {
