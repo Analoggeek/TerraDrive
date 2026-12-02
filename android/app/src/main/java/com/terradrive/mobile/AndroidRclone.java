@@ -30,6 +30,15 @@ final class AndroidRclone {
     }
 
     String run(String accountId, String... command) throws Exception {
+        return runWithTimeout(accountId, 90, command);
+    }
+
+    String runTransfer(String accountId, String... command) throws Exception {
+        // Large cloud transfers may legitimately take much longer than metadata calls.
+        return runWithTimeout(accountId, 6 * 60 * 60, command);
+    }
+
+    private String runWithTimeout(String accountId, long timeoutSeconds, String... command) throws Exception {
         String session = store.session(accountId);
         File config = null;
         Process process = null;
@@ -64,7 +73,7 @@ final class AndroidRclone {
             Thread drain = new Thread(() -> drainOutput(running.getInputStream(), output), "terradrive-rclone-output");
             drain.setDaemon(true);
             drain.start();
-            if (!process.waitFor(90, TimeUnit.SECONDS)) {
+            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
                 process.destroyForcibly();
                 throw new IOException("TeraBox did not respond in time. Check your connection and try again.");
             }
