@@ -1,4 +1,4 @@
-const { spawn, execFile } = require('node:child_process');
+const { spawn, execFile, execFileSync } = require('node:child_process');
 const { promisify } = require('node:util');
 const execFileAsync = promisify(execFile);
 const { randomUUID } = require('node:crypto');
@@ -6,7 +6,6 @@ const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 
 function safeRemoteName(id) {
   return `td${id.replaceAll('-', '').slice(0, 12)}`;
@@ -394,35 +393,31 @@ class RcloneController {
       return filesystemBundle && Boolean(this.macFuseLibraryPath());
     }
     if (this.platform === 'win32') {
-      // WinFsp can be installed outside Program Files. Prefer its documented
-      // installer registry entry, then check common install locations.
+      // WinFsp supports custom installation paths; fixed Program Files checks
+      // incorrectly mark those installations as missing.
       const candidates = [
         process.env.WINFSP_INSTALL_DIR,
-        'C:\\\\Program Files (x86)\\\\WinFsp',
-        'C:\\\\Program Files\\\\WinFsp',
+        'C:\\Program Files (x86)\\WinFsp',
+        'C:\\Program Files\\WinFsp',
       ].filter(Boolean);
       let installDir = '';
-      try {
-        const registry = execFileSync('reg.exe', [
-          'query',
-          'HKLM\\\\SOFTWARE\\\\WOW6432Node\\\\WinFsp\\\\Install',
-          '/v',
-          'InstallDir',
-        ], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
-        installDir = registry.match(/InstallDir\\s+REG_SZ\\s+(.+)/i)?.[1]?.trim() || '';
-      } catch {
+      const registryKeys = [
+        'HKLM\\SOFTWARE\\WOW6432Node\\WinFsp\\Install',
+        'HKLM\\SOFTWARE\\WinFsp\\Install',
+      ];
+      for (const key of registryKeys) {
         try {
-          const registry = execFileSync('reg.exe', [
-            'query', 'HKLM\\\\SOFTWARE\\\\WinFsp\\\\Install', '/v', 'InstallDir',
-          ], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+          const registry = execFileSync('reg.exe', ['query', key, '/v', 'InstallDir'], {
+            encoding: 'utf8', windowsHide: true, timeout: 5000,
+          });
           installDir = registry.match(/InstallDir\\s+REG_SZ\\s+(.+)/i)?.[1]?.trim() || '';
-        } catch { /* Registry lookup is optional; fall back to filesystem checks. */ }
+          if (installDir) break;
+        } catch { /* Check the next registry view and then common paths. */ }
       }
       if (installDir) candidates.unshift(installDir);
       return candidates.some((directory) => [
         path.join(directory, 'bin', 'winfsp-x64.dll'),
         path.join(directory, 'bin', 'winfsp-x64.sys'),
-        path.join(directory, 'bin', 'winfsp-x64.exe'),
       ].some((candidate) => fsSync.existsSync(candidate)));
     }
     try { fsSync.accessSync('/dev/fuse', fsSync.constants.R_OK | fsSync.constants.W_OK); return true; } catch { return false; }
