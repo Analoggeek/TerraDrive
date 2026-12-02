@@ -519,3 +519,28 @@ button:focus-visible,input:focus-visible,select:focus-visible { outline:2px soli
  .android-native .file-table.grid-view .file-name { align-items:flex-start; white-space:normal; }
  .android-native .file-table.grid-view .file-name span:last-child { overflow-wrap:anywhere; white-space:normal; }
 }
+
+
+.transfer-section-heading { display:flex; align-items:center; justify-content:space-between; margin:28px 0 12px; }
+.transfer-section-heading h2 { margin:0; color:#e5eee7; font-size:15px; font-weight:650; }
+.transfer-section-heading > span { color:#8d9d91; font-size:11px; }
+.transfer-cards { display:grid; gap:10px; }
+.transfer-card { padding:16px; border-radius:12px; }
+.transfer-card-top { display:flex; align-items:center; gap:12px; }
+.transfer-direction { width:36px; height:36px; display:grid; place-items:center; border-radius:10px; color:#c4f3a8; background:#25372a; }
+.transfer-card-copy { display:grid; gap:4px; min-width:0; flex:1; }
+.transfer-card-copy b,.transfer-history-row b { overflow:hidden; color:#e5eee7; font-size:12px; text-overflow:ellipsis; white-space:nowrap; }
+.transfer-card-copy span,.transfer-history-row small { color:#8c9b90; font-size:10px; }
+.transfer-progress-track { height:5px; margin:16px 0 8px; overflow:hidden; border-radius:99px; background:#2a352e; }
+.transfer-progress-track span { display:block; height:100%; border-radius:99px; background:linear-gradient(90deg,#75c85e,#b7f08e); transition:width .25s ease; }
+.transfer-progress-meta { display:flex; justify-content:space-between; color:#839287; font-size:10px; }
+.transfer-history { overflow:hidden; }
+.transfer-history-row { display:flex; align-items:center; gap:12px; padding:13px 15px; border-bottom:1px solid #2b362f; }
+.transfer-history-row:last-child { border-bottom:0; }
+.transfer-history-row > div { display:grid; gap:4px; flex:1; min-width:0; }
+.transfer-history-status { width:28px; height:28px; display:grid; place-items:center; border-radius:50%; color:#a7b7ab; background:#27332b; }
+.transfer-history-status.succeeded { color:#b8ef9d; background:#233628; }
+.transfer-history-status.failed { color:#ffb3a9; background:#442b29; }
+.transfer-error { color:#ffb3a9 !important; white-space:normal; }
+.transfer-history-empty { color:#829087; font-size:12px; }
+@media (max-width:720px) { .transfer-card { padding:13px; } .transfer-section-heading { margin-top:22px; } }
