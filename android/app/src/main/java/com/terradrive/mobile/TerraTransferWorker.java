@@ -34,6 +34,7 @@ public final class TerraTransferWorker extends Worker {
     static final String KEY_URI = "uri";
     static final String KEY_PARENT = "parentPath";
     static final String KEY_PATH = "cloudPath";
+    static final String KEY_NAME = "fileName";
     static final String CHANNEL_ID = "terradrive-transfers";
     private static final long MAX_FILE_BYTES = 4L * 1024L * 1024L * 1024L;
 
