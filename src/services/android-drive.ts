@@ -36,6 +36,8 @@ export interface AndroidTransfer {
   name?: string;
   completed: number;
   total: number;
+  bytesDone?: number;
+  bytesTotal?: number;
   current?: string;
   error?: string;
 }
