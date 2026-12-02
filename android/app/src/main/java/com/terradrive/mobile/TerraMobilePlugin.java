@@ -255,7 +255,9 @@ public final class TerraMobilePlugin extends Plugin {
                     try {
                         long bytes = copyUriToFile(uri, local);
                         if (bytes > 4L * 1024L * 1024L * 1024L) throw new IOException("Files larger than 4 GiB are not supported yet.");
-                        rclone.runTransfer(accountId, "copyto", local.getAbsolutePath(), rclone.remotePath(accountId, joinCloudPath(parentPath, name)));
+                        String remoteDestination = joinCloudPath(parentPath, name);
+                        ensureRemoteMissing(accountId, remoteDestination);
+                        rclone.runTransfer(accountId, "copyto", local.getAbsolutePath(), rclone.remotePath(accountId, remoteDestination));
                         uploaded.put(name);
                     } finally { local.delete(); }
                 }
@@ -356,7 +358,10 @@ public final class TerraMobilePlugin extends Plugin {
         if (source.isEmpty()) { call.reject("Cannot rename an account root."); return; }
         String parent = source.contains("/") ? source.substring(0, source.lastIndexOf('/')) : "";
         String destination = joinCloudPath(parent, name);
-        runFileCommand(call, accountId, () -> rclone.run(accountId, "moveto", rclone.remotePath(accountId, source), rclone.remotePath(accountId, destination)));
+        runFileCommand(call, accountId, () -> {
+            ensureRemoteMissing(accountId, destination);
+            return rclone.run(accountId, "moveto", rclone.remotePath(accountId, source), rclone.remotePath(accountId, destination));
+        });
     }
 
     @PluginMethod public void moveFile(PluginCall call) {
@@ -367,7 +372,10 @@ public final class TerraMobilePlugin extends Plugin {
         String name = source.substring(source.lastIndexOf('/') + 1);
         String destination = joinCloudPath(destinationFolder, name);
         if (destination.equals(source) || destination.startsWith(source + "/")) { call.reject("A folder cannot be moved inside itself."); return; }
-        runFileCommand(call, accountId, () -> rclone.run(accountId, "moveto", rclone.remotePath(accountId, source), rclone.remotePath(accountId, destination)));
+        runFileCommand(call, accountId, () -> {
+            ensureRemoteMissing(accountId, destination);
+            return rclone.run(accountId, "moveto", rclone.remotePath(accountId, source), rclone.remotePath(accountId, destination));
+        });
     }
 
     @PluginMethod public void copyFile(PluginCall call) {
@@ -381,6 +389,8 @@ public final class TerraMobilePlugin extends Plugin {
         new Thread(() -> {
             try {
                 JSONObject entry = findAndroidEntry(accountId, source);
+                ensureAndroidCopyWithinLimit(accountId, source, entry);
+                ensureRemoteMissing(accountId, destination);
                 String operation = entry.optBoolean("IsDir") ? "copy" : "copyto";
                 rclone.runTransfer(accountId, operation, rclone.remotePath(accountId, source), rclone.remotePath(accountId, destination));
                 call.resolve();
@@ -408,6 +418,31 @@ public final class TerraMobilePlugin extends Plugin {
             try { command.run(); call.resolve(); }
             catch (Exception exception) { call.reject("The TeraBox file operation failed. Check the session and network."); }
         }, "terradrive-file-command").start();
+    }
+
+    private void ensureRemoteMissing(String accountId, String path) throws Exception {
+        String parent = path.contains("/") ? path.substring(0, path.lastIndexOf('/')) : "";
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        JSONArray siblings = rclone.list(accountId, parent);
+        for (int i = 0; i < siblings.length(); i++) {
+            if (name.equals(siblings.getJSONObject(i).optString("Name"))) {
+                throw new IOException("An item with this name already exists in the destination folder.");
+            }
+        }
+    }
+
+    private void ensureAndroidCopyWithinLimit(String accountId, String path, JSONObject entry) throws Exception {
+        if (!entry.optBoolean("IsDir")) {
+            if (entry.optLong("Size", 0L) > 4L * 1024L * 1024L * 1024L) throw new IOException("Files larger than 4 GiB cannot be copied yet.");
+            return;
+        }
+        JSONArray children = rclone.list(accountId, path);
+        for (int i = 0; i < children.length(); i++) {
+            JSONObject child = children.getJSONObject(i);
+            String name = child.optString("Name", "");
+            if (name.isEmpty() || name.contains("/") || name.equals(".") || name.equals("..")) continue;
+            ensureAndroidCopyWithinLimit(accountId, path + "/" + name, child);
+        }
     }
 
     private JSONObject findAndroidEntry(String accountId, String path) throws Exception {
