@@ -1,3 +1,10 @@
+## TerraDrive 0.2.21 — desktop TeraBox login navigation fix
+
+- Fixed the embedded desktop TeraBox sign-in window blocking its own initial navigation: Electron's current `will-frame-navigate` event exposes navigation data on the event object, rather than as the second callback argument.
+- Kept the HTTPS TeraBox host allowlist, isolated login session, secure `ndus` cookie validation, encrypted credential storage, and manual session-entry flow unchanged.
+- Android remains based on manual session entry; this release does not add OAuth or QR authorization.
+- Automated tests and packaging build pass. The desktop web-session compatibility flow has not been verified against a live TeraBox account; compatibility may vary.
+
 ## TerraDrive 0.2.20 — in-app desktop account linking and file controls
 
 - Added **Preferences → Cloud Accounts** with linked-account status, manage/disconnect shortcuts, a configurable default desktop mount folder, automatic mount-on-startup, and bounded transient-network reconnect preferences. Windows now allocates available drive letters from Z downward without replacing occupied letters.
