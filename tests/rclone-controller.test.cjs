@@ -471,6 +471,49 @@ test('starts a detached mount so app exit does not own its lifetime, and explici
   assert.deepEqual(await controller.readProcessRegistry(), []);
 });
 
+test('sets a useful macOS volume name so the mounted drive is recognizable in Finder', async (t) => {
+  const fs = require('node:fs/promises');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { EventEmitter } = require('node:events');
+  const { writeSync } = require('node:fs');
+  const { RcloneController } = require('../desktop/rclone-controller.cjs');
+  const appPath = await fs.mkdtemp(path.join(os.tmpdir(), 'terradrive-finder-volume-test-'));
+  t.after(() => fs.rm(appPath, { recursive: true, force: true }));
+  const account = { id: 'account-finder-volume', email: 'finder@example.com', mountPath: path.join(appPath, 'drive') };
+  let mountIsActive = false;
+  let mountArgs;
+  const controller = new RcloneController({
+    store: { get: async () => account, getSession: async () => 'test-session' },
+    resourcesPath: appPath,
+    appPath,
+    platform: 'darwin',
+    mountPointInspector: async () => mountIsActive,
+    retryDelay: async () => undefined,
+    mountStableMs: 15,
+    spawnProcess: (_binary, args, options) => {
+      mountArgs = args;
+      const child = new EventEmitter();
+      child.pid = 1801;
+      child.exitCode = null;
+      child.unref = () => undefined;
+      child.kill = () => true;
+      writeSync(options.stdio[2], 'INFO : TeraBox: Mounting on local mount path\\n');
+      setImmediate(() => { mountIsActive = true; });
+      return child;
+    },
+  });
+  controller.mountDriverStatus = () => true;
+  controller.getBinaryPath = () => '/fake/rclone';
+  controller.writeTemporaryConfig = async () => ({ directory: path.join(appPath, 'temporary'), configPath: 'fake.conf', remote: 'tdaccount' });
+  controller.cleanTemporaryConfig = async () => undefined;
+  const result = await controller.mountAccount(account.id);
+  assert.equal(result.mounted, true);
+  const volumeNameIndex = mountArgs.indexOf('--volname');
+  assert.notEqual(volumeNameIndex, -1, 'rclone should receive a Finder volume label');
+  assert.equal(mountArgs[volumeNameIndex + 1], 'TeraBox - finder@example.com');
+});
+
 test('reports captured macOS driver failure instead of leaving a brief false mount', async (t) => {
   const fs = require('node:fs/promises');
   const os = require('node:os');

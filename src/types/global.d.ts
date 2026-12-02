@@ -50,7 +50,7 @@ declare global {
         list: () => Promise<TerraAccount[]>;
         refreshQuota: (accountId: string) => Promise<TerraAccount>;
         add: (payload: { email: string; sessionCookie: string }) => Promise<{ account: TerraAccount; warning: string | null }>;
-        mount: (accountId: string) => Promise<{ mounted: boolean; mountPath?: string }>;
+        mount: (accountId: string) => Promise<{ mounted: boolean; mountPath?: string; finderWarning?: string }>;
         unmount: (accountId: string) => Promise<{ mounted: boolean }>;
         remove: (accountId: string) => Promise<void>;
       };

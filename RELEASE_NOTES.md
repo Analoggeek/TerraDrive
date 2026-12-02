@@ -1,3 +1,9 @@
+## TerraDrive 0.2.18 — open macOS drives directly in Finder
+
+- macOS mount helpers now set a recognizable `TeraBox - account` volume name. After a drive mounts from TerraDrive, the app opens its mounted folder in Finder so files can be opened, copied, pasted, and saved directly there. Newly connected accounts get the same Finder handoff.
+- If Finder cannot open the folder, TerraDrive keeps the mount active and shows a clear notice with the existing **Open folder** action as a fallback.
+- Added regression coverage for the macOS volume label. Automated tests and the app build pass; Finder/macFUSE behavior still needs a real Mac check.
+
 ## TerraDrive 0.2.17 — recover Windows drives after helper exits
 
 - Fixed a Windows desktop lifecycle gap: if the mount helper exits unexpectedly after the drive was confirmed mounted, TerraDrive now attempts up to two automatic remounts with increasing delays instead of leaving the drive disconnected. The bounded retry budget prevents a rapid restart loop; an explicit user retry resets it, and an established healthy mount resets the budget when it later exits.

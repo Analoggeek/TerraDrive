@@ -518,7 +518,7 @@ class RcloneController {
       '--cache-dir', cacheDir,
       '--log-level', 'INFO',
     ];
-    if (this.platform === 'win32') args.push('--volname', `TeraBox - ${account.email}`);
+    if (this.platform === 'win32' || this.platform === 'darwin') args.push('--volname', `TeraBox - ${account.email}`);
 
     const logPath = path.join(this.appPath, 'logs', `mount-${accountId}.log`);
     await fs.mkdir(path.dirname(logPath), { recursive: true, mode: 0o700 });

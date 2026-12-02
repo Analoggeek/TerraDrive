@@ -262,10 +262,23 @@ ipcMain.handle('system:open-setup', (_event, driver) => {
 });
 ipcMain.handle('accounts:list', async () => driveController.listAccounts());
 ipcMain.handle('accounts:refresh-quota', async (_event, accountId) => driveController.refreshQuota(accountId));
-ipcMain.handle('accounts:add', async (_event, payload) => driveController.addAccount(payload));
+ipcMain.handle('accounts:add', async (_event, payload) => {
+  const result = await driveController.addAccount(payload);
+  if (process.platform === 'darwin' && result.account.mounted) {
+    const finderError = await shell.openPath(result.account.mountPath);
+    if (finderError) result.warning = [result.warning, `Drive mounted, but Finder could not open it automatically: ${finderError}. Use Show in Finder in Accounts & drives.`].filter(Boolean).join(' ');
+  }
+  return result;
+});
 ipcMain.handle('accounts:mount', async (_event, accountId) => {
-  try { return await driveController.mountAccount(accountId); }
-  finally { await setTrayMenu(); }
+  try {
+    const result = await driveController.mountAccount(accountId);
+    if (process.platform === 'darwin' && result.mounted) {
+      const finderError = await shell.openPath(result.mountPath);
+      if (finderError) return { ...result, finderWarning: `Drive mounted, but Finder could not open it automatically: ${finderError}. Use Show in Finder in Accounts & drives.` };
+    }
+    return result;
+  } finally { await setTrayMenu(); }
 });
 ipcMain.handle('accounts:unmount', async (_event, accountId) => {
   try { return await driveController.unmountAccount(accountId); }
