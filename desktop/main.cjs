@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, Menu, Notification, Tray, nativeImage, dialog, ipcMain, shell } = require('electron');
 const fs = require('node:fs/promises');
 const { createWriteStream } = require('node:fs');
 const { Readable, Transform } = require('node:stream');
@@ -12,7 +12,9 @@ const devUrl = process.env.VITE_DEV_SERVER_URL;
 let driveController;
 let fileService;
 let mainWindow;
+let tray;
 let preferencesPath;
+let isQuitting = false;
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
 else app.on('second-instance', () => {
@@ -22,7 +24,38 @@ else app.on('second-instance', () => {
   mainWindow.focus();
 });
 const defaultPreferences = { launchAtLogin: false, notifications: true };
+const startInBackground = process.argv.includes('--background');
 
+async function applyLoginBehavior(enabled) {
+  if (process.platform !== 'linux') {
+    app.setLoginItemSettings({
+      openAtLogin: enabled,
+      args: enabled ? ['--background'] : [],
+      openAsHidden: enabled,
+    });
+    return;
+  }
+  const autostartDirectory = path.join(app.getPath('home'), '.config', 'autostart');
+  const autostartFile = path.join(autostartDirectory, 'terradrive.desktop');
+  if (!enabled) {
+    await fs.rm(autostartFile, { force: true });
+    return;
+  }
+  await fs.mkdir(autostartDirectory, { recursive: true, mode: 0o700 });
+  const executable = process.execPath.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%');
+  const entry = [
+    '[Desktop Entry]',
+    'Type=Application',
+    'Name=TerraDrive',
+    'Comment=Restore TerraDrive mounts in the signed-in user session',
+    `Exec="${executable}" --background`,
+    'Terminal=false',
+    'X-GNOME-Autostart-enabled=true',
+    '',
+  ].join('\n');
+  await fs.writeFile(autostartFile, entry, { mode: 0o600 });
+  await fs.chmod(autostartFile, 0o600);
+}
 
 async function readPreferences() {
   try {
@@ -39,12 +72,60 @@ async function writePreferences(value) {
   await fs.mkdir(path.dirname(preferencesPath), { recursive: true });
   await fs.writeFile(preferencesPath, JSON.stringify(next, null, 2), { mode: 0o600 });
   if (process.platform !== 'win32') await fs.chmod(preferencesPath, 0o600);
-  app.setLoginItemSettings({ openAtLogin: next.launchAtLogin });
+  await applyLoginBehavior(next.launchAtLogin);
   return next;
 }
 
 function sendCommand(command) {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('app:command', command);
+}
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) createWindow({ show: true });
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+async function setTrayMenu() {
+  if (!tray || !driveController) return;
+  const accounts = await driveController.listAccounts().catch(() => []);
+  const mounted = accounts.filter((account) => account.mounted).length;
+  tray.setToolTip(`TerraDrive · ${mounted} drive${mounted === 1 ? '' : 's'} mounted`);
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Open TerraDrive', click: showMainWindow },
+    { label: `${mounted} drive${mounted === 1 ? '' : 's'} mounted`, enabled: false },
+    { type: 'separator' },
+    { label: 'Unmount all drives', enabled: mounted > 0, click: () => void unmountAllDrives(false) },
+    { label: 'Quit TerraDrive · keep drives mounted', click: () => app.quit() },
+    { label: 'Unmount all drives and quit', enabled: mounted > 0, click: () => void unmountAllDrives(true) },
+  ]));
+}
+
+async function unmountAllDrives(quitAfter) {
+  try {
+    const accounts = await driveController.store.list();
+    for (const account of accounts) await driveController.unmountAccount(account.id);
+    await setTrayMenu();
+    if (quitAfter) app.quit();
+  } catch (error) {
+    dialog.showErrorBox('TerraDrive could not unmount every drive', error instanceof Error ? error.message : 'Unmount failed.');
+  }
+}
+
+function installTray() {
+  if (tray) return;
+  const iconPath = path.join(app.getAppPath(), 'assets', 'icons', 'terradrive.png');
+  const image = nativeImage.createFromPath(iconPath);
+  if (image.isEmpty()) return;
+  const trayImage = image.resize({ width: 20, height: 20 });
+  if (process.platform === 'darwin') trayImage.setTemplateImage(true);
+  try {
+    tray = new Tray(trayImage);
+    tray.on('click', showMainWindow);
+    tray.on('double-click', showMainWindow);
+    void setTrayMenu();
+  } catch { tray = null; }
 }
 
 function installMenu() {
@@ -76,7 +157,7 @@ function installMenu() {
   Menu.setApplicationMenu(menu);
 }
 
-function createWindow() {
+function createWindow({ show = !startInBackground } = {}) {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
@@ -94,7 +175,13 @@ function createWindow() {
     },
   });
 
-  mainWindow.once('ready-to-show', () => mainWindow.show());
+  mainWindow.once('ready-to-show', () => { if (show) mainWindow.show(); });
+  mainWindow.on('close', (event) => {
+    if (isQuitting || !tray) return;
+    event.preventDefault();
+    mainWindow.hide();
+  });
+  mainWindow.on('closed', () => { mainWindow = null; });
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event, target) => {
     const allowed = devUrl ? target.startsWith(devUrl) : target.startsWith('file://');
@@ -176,9 +263,18 @@ ipcMain.handle('system:open-setup', (_event, driver) => {
 ipcMain.handle('accounts:list', async () => driveController.listAccounts());
 ipcMain.handle('accounts:refresh-quota', async (_event, accountId) => driveController.refreshQuota(accountId));
 ipcMain.handle('accounts:add', async (_event, payload) => driveController.addAccount(payload));
-ipcMain.handle('accounts:mount', async (_event, accountId) => driveController.mountAccount(accountId));
-ipcMain.handle('accounts:unmount', async (_event, accountId) => driveController.unmountAccount(accountId));
-ipcMain.handle('accounts:remove', async (_event, accountId) => driveController.removeAccount(accountId));
+ipcMain.handle('accounts:mount', async (_event, accountId) => {
+  try { return await driveController.mountAccount(accountId); }
+  finally { await setTrayMenu(); }
+});
+ipcMain.handle('accounts:unmount', async (_event, accountId) => {
+  try { return await driveController.unmountAccount(accountId); }
+  finally { await setTrayMenu(); }
+});
+ipcMain.handle('accounts:remove', async (_event, accountId) => {
+  try { return await driveController.removeAccount(accountId); }
+  finally { await setTrayMenu(); }
+});
 ipcMain.handle('preferences:get', async () => ({ ...defaultPreferences, ...await readPreferences() }));
 ipcMain.handle('preferences:save', async (_event, value) => writePreferences(value));
 ipcMain.handle('files:list', (_event, accountId, relativePath) => fileService.list(accountId, relativePath));
@@ -228,15 +324,20 @@ if (hasSingleInstanceLock) app.whenReady().then(async () => {
   driveController = new RcloneController({ store, resourcesPath: process.resourcesPath, appPath: userData });
   fileService = new MountedFiles({ store, isMounted: (accountId) => driveController.isAccountMounted(accountId) });
   installMenu();
-  createWindow();
+  installTray();
   const preferences = await readPreferences();
-  app.setLoginItemSettings({ openAtLogin: preferences.launchAtLogin });
-  driveController.restoreSavedMounts().catch(() => undefined);
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
-  });
+  createWindow({ show: !startInBackground });
+  await applyLoginBehavior(preferences.launchAtLogin);
+  driveController.restoreSavedMounts().catch(() => undefined).finally(() => void setTrayMenu());
+  app.on('activate', () => showMainWindow());
+});
+
+app.on('before-quit', () => {
+  isQuitting = true;
+  tray?.destroy();
+  tray = null;
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  if (process.platform !== 'darwin' && !tray) app.quit();
 });

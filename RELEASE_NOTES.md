@@ -1,3 +1,10 @@
+## TerraDrive 0.2.16 — keep desktop mounts available when the window closes
+
+- Closing the desktop window now hides TerraDrive in the system tray/menu bar where supported. The tray can reopen the app, unmount all drives, quit while leaving the detached mount helpers running, or unmount all drives and quit. A missing tray service falls back to normal close behavior.
+- The detached per-user rclone process remains responsible for the OS mount; login-item startup can restore saved mounts after sign-in. Linux now writes/removes a per-user XDG autostart entry and launches hidden to the tray. This avoids a system service in Session 0, which would not reliably expose Windows drive letters or per-user FUSE mounts.
+- Android already exposes accounts through an OS-managed DocumentsProvider, not a permanently mounted desktop filesystem. The provider can be re-created by Android after the UI is swiped away; Android may still stop in-progress operations under its background limits.
+- Bundled the tray icon and added regression coverage/documentation for the existing provider/mount lifecycle. Desktop tray behavior was syntax/build tested; actual OS-tray and physical-device lifecycle verification requires Windows/macOS/Linux/Android devices.
+
 ## TerraDrive 0.2.15 — recover stale macFUSE mounts and retry busy devices
 
 - macOS mount retries now detect orphaned macFUSE mounts at the exact TerraDrive account path, force-detach only that stale mount, wait for the OS mount table to release it, and then retry. A transient macFUSE “Resource busy” startup failure gets bounded automatic retries instead of requiring a Mac restart.

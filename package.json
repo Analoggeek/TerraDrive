@@ -1,6 +1,6 @@
 {
   "name": "terradrive-desktop",
-  "version": "0.2.15",
+  "version": "0.2.16",
   "private": true,
   "type": "module",
   "description": "Unofficial desktop client for separate TeraBox sessions and virtual drives.",
@@ -52,6 +52,7 @@
     "files": [
       "dist/**/*",
       "desktop/**/*",
+      "assets/icons/terradrive.png",
       "package.json"
     ],
     "asar": true,
